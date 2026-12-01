@@ -607,6 +607,11 @@ static void vkd3d_config_flags_init_once(void)
     vkd3d_get_env_var("VKD3D_CONFIG", config, sizeof(config));
     vkd3d_config_flags = vkd3d_parse_debug_options(config, vkd3d_config_options, ARRAY_SIZE(vkd3d_config_options));
 
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        INFO("Ivy Bridge compatibility requested; "
+                "experimental backend is not implemented yet.\n");
+
+
     if (!VKD3D_CONFIG_FLAG_IS_SET(SKIP_APPLICATION_WORKAROUNDS))
         vkd3d_instance_apply_application_workarounds();
 
