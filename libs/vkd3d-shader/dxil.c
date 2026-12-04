@@ -860,6 +860,17 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
         }
     }
 
+    if (shader_interface_info->flags & VKD3D_SHADER_INTERFACE_IVYBRIDGE_COMPAT)
+    {
+        static const struct dxil_spv_option_ivybridge_compat helper =
+            { { DXIL_SPV_OPTION_IVYBRIDGE_COMPAT }, DXIL_SPV_TRUE };
+        if (dxil_spv_converter_add_option(converter, &helper.base) != DXIL_SPV_SUCCESS)
+        {
+            ERR("dxil-spirv does not support IVYBRIDGE_COMPAT.\n");
+            return VKD3D_ERROR_NOT_IMPLEMENTED;
+        }
+    }
+
     if (shader_interface_info->flags & VKD3D_SHADER_INTERFACE_BINDLESS_CBV_AS_STORAGE_BUFFER)
     {
         static const struct dxil_spv_option_bindless_cbv_ssbo_emulation helper =

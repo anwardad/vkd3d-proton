@@ -2023,6 +2023,8 @@ struct d3d12_root_signature
     struct d3d12_bind_point_layout graphics, mesh, compute, raygen;
     VkDescriptorSetLayout vk_sampler_descriptor_layout;
     VkDescriptorSetLayout vk_root_descriptor_layout;
+    VkDescriptorSetLayout vk_ivybridge_table_layout;
+    uint32_t ivybridge_table_set;
 
     VkDescriptorPool vk_sampler_pool;
     VkDescriptorSet vk_sampler_set;
@@ -2794,6 +2796,11 @@ struct d3d12_command_allocator
     struct d3d12_descriptor_heap **descriptor_heaps;
     size_t descriptor_heaps_size;
     size_t descriptor_heaps_count;
+
+    /* Temporary finite descriptor sets owned by this allocator. */
+    VkDescriptorPool *descriptor_pools;
+    size_t descriptor_pools_size;
+    size_t descriptor_pool_count;
 
     struct d3d12_command_allocator_command_pool primary_pool;
     struct d3d12_command_allocator_command_pool fallback_pool;

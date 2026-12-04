@@ -86,6 +86,7 @@ static void d3d12_root_signature_cleanup(struct d3d12_root_signature *root_signa
     VK_CALL(vkDestroyPipelineLayout(device->vk_device, root_signature->raygen.vk_pipeline_layout, NULL));
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, root_signature->vk_sampler_descriptor_layout, NULL));
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, root_signature->vk_root_descriptor_layout, NULL));
+    VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, root_signature->vk_ivybridge_table_layout, NULL));
 
     vkd3d_free(root_signature->parameters);
     vkd3d_free(root_signature->bindings);
@@ -396,6 +397,9 @@ struct d3d12_root_signature_info
 static bool d3d12_descriptor_range_can_hoist_cbv_descriptor(
         struct d3d12_device *device, const D3D12_DESCRIPTOR_RANGE1 *range)
 {
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        return false;
+
     /* Cannot/should not hoist arrays.
      * We only care about CBVs. SRVs and UAVs are too fiddly
      * since they don't necessary map to buffers at all. */
@@ -418,6 +422,12 @@ static bool d3d12_descriptor_range_can_hoist_cbv_descriptor(
 static void d3d12_root_signature_info_count_srv_uav_table(struct d3d12_root_signature_info *info,
         struct d3d12_device *device, D3D12_DESCRIPTOR_RANGE_TYPE range_type)
 {
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        info->binding_count += 3;
+        return;
+    }
+
     /* Separate image + buffer descriptors + (most likely) aux buffer descriptor.
      * Needs to match d3d12_root_signature_init_srv_uav_binding. */
     bool can_skip_rtas_binding = d3d12_device_use_descriptor_heap(device) && range_type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -478,6 +488,9 @@ static HRESULT d3d12_root_signature_info_count_descriptors(struct d3d12_root_sig
 
 static bool d3d12_root_signature_may_require_global_heap_binding(struct d3d12_device *device)
 {
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        return false;
+
 #ifdef VKD3D_ENABLE_DESCRIPTOR_QA
     /* Expect-assume path always wants to see global heap binding for size query purposes. */
     return true;
@@ -866,6 +879,259 @@ static void d3d12_root_signature_init_sampler_heap_bindings(struct d3d12_root_si
     }
 }
 
+
+static void d3d12_root_signature_append_ivybridge_binding(
+        struct vkd3d_shader_descriptor_table *table,
+        struct vkd3d_descriptor_set_context *context,
+        const struct vkd3d_shader_resource_binding *binding,
+        uint32_t flags)
+{
+    struct vkd3d_shader_resource_binding *output;
+
+    output = &table->first_binding[table->binding_count++];
+    *output = *binding;
+    output->flags = flags;
+    output->binding.set = context->vk_set;
+    output->binding.binding = context->vk_binding;
+
+    context->binding_index++;
+    ++context->vk_binding;
+}
+
+static VkDescriptorType d3d12_root_signature_ivybridge_descriptor_type(
+        const struct vkd3d_bindless_state *bindless_state,
+        const struct vkd3d_shader_resource_binding *binding)
+{
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER)
+        return VK_DESCRIPTOR_TYPE_SAMPLER;
+
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_CBV)
+        return bindless_state->flags & VKD3D_BINDLESS_CBV_AS_SSBO
+                ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+
+    if (binding->flags & VKD3D_SHADER_BINDING_FLAG_IMAGE)
+        return binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_UAV
+                ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+
+    if (binding->flags & VKD3D_SHADER_BINDING_FLAG_RAW_SSBO)
+        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_UAV)
+        return VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_SRV)
+        return VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+
+    return VK_DESCRIPTOR_TYPE_MAX_ENUM;
+}
+
+static HRESULT d3d12_root_signature_init_ivybridge_descriptor_tables(
+        struct d3d12_root_signature *root_signature,
+        const D3D12_ROOT_SIGNATURE_DESC2 *desc,
+        struct vkd3d_descriptor_set_context *context)
+{
+    const struct vkd3d_physical_device_info *device_info =
+            &root_signature->device->device_info;
+    const VkPhysicalDeviceLimits *limits =
+            &device_info->properties2.properties.limits;
+    struct vkd3d_bindless_state *bindless_state =
+            &root_signature->device->bindless_state;
+    VkDescriptorSetLayoutBinding *vk_bindings = NULL;
+    uint32_t descriptor_counts[VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT + 1] = {0};
+    size_t layout_binding_count = 0;
+    unsigned int first_binding_index = context->binding_index;
+    unsigned int i, j, table_index = 0;
+    uint32_t vk_binding_index = 0;
+    HRESULT hr = E_NOTIMPL;
+
+    /* Initially unsupported: local root signatures, direct heap indexing,
+     * and unbounded descriptor ranges. */
+    if (desc->Flags & (D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE
+            | D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+            | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED))
+    {
+        WARN("Ivy Bridge finite descriptor mode does not support local root signatures "
+                "or directly indexed descriptor heaps.\n");
+        return E_NOTIMPL;
+    }
+
+    if (context->vk_set >= VKD3D_MAX_DESCRIPTOR_SETS
+            || context->vk_set >= limits->maxBoundDescriptorSets)
+    {
+        WARN("No Vulkan descriptor-set slot remains for finite root tables.\n");
+        return E_NOTIMPL;
+    }
+
+    for (i = 0; i < desc->NumParameters; ++i)
+    {
+        const D3D12_ROOT_PARAMETER1 *parameter = &desc->pParameters[i];
+        struct vkd3d_shader_descriptor_table *table;
+        uint32_t range_descriptor_offset = 0;
+
+        if (parameter->ParameterType != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+            continue;
+
+        if (!parameter->DescriptorTable.NumDescriptorRanges)
+            return E_NOTIMPL;
+
+        table = &root_signature->parameters[i].descriptor_table;
+        table->table_index = table_index++;
+        table->binding_count = 0;
+        table->first_binding = &root_signature->bindings[context->binding_index];
+
+        root_signature->parameters[i].parameter_type = parameter->ParameterType;
+        root_signature->descriptor_table_mask |= 1ull << i;
+
+        for (j = 0; j < parameter->DescriptorTable.NumDescriptorRanges; ++j)
+        {
+            const D3D12_DESCRIPTOR_RANGE1 *range =
+                    &parameter->DescriptorTable.pDescriptorRanges[j];
+            struct vkd3d_shader_resource_binding binding;
+            uint32_t multiplier;
+
+            if (!range->NumDescriptors || range->NumDescriptors == UINT32_MAX)
+            {
+                WARN("Ivy Bridge finite descriptor mode requires bounded, non-empty ranges.\n");
+                return E_NOTIMPL;
+            }
+
+            if (range->OffsetInDescriptorsFromTableStart != D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND)
+                range_descriptor_offset = range->OffsetInDescriptorsFromTableStart;
+
+            multiplier = (range->RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SRV
+                    || range->RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV) ? 3 : 1;
+
+            if (range_descriptor_offset > UINT32_MAX - range->NumDescriptors
+                    || context->vk_binding > UINT32_MAX - multiplier)
+                return E_INVALIDARG;
+
+            memset(&binding, 0, sizeof(binding));
+            binding.type = vkd3d_descriptor_type_from_d3d12_range_type(range->RangeType);
+            binding.register_space = range->RegisterSpace;
+            binding.register_index = range->BaseShaderRegister;
+            binding.register_count = range->NumDescriptors;
+            binding.descriptor_table = table->table_index;
+            binding.descriptor_offset = range_descriptor_offset;
+            binding.shader_visibility =
+                    vkd3d_shader_visibility_from_d3d12(parameter->ShaderVisibility);
+
+            switch (range->RangeType)
+            {
+                case D3D12_DESCRIPTOR_RANGE_TYPE_CBV:
+                    d3d12_root_signature_append_ivybridge_binding(table, context,
+                            &binding, VKD3D_SHADER_BINDING_FLAG_BUFFER);
+                    break;
+
+                case D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER:
+                    d3d12_root_signature_append_ivybridge_binding(table, context,
+                            &binding, VKD3D_SHADER_BINDING_FLAG_IMAGE);
+                    break;
+
+                case D3D12_DESCRIPTOR_RANGE_TYPE_SRV:
+                case D3D12_DESCRIPTOR_RANGE_TYPE_UAV:
+                    d3d12_root_signature_append_ivybridge_binding(table, context,
+                            &binding, VKD3D_SHADER_BINDING_FLAG_BUFFER
+                            | VKD3D_SHADER_BINDING_FLAG_RAW_SSBO);
+
+                    d3d12_root_signature_append_ivybridge_binding(table, context,
+                            &binding, VKD3D_SHADER_BINDING_FLAG_BUFFER);
+
+                    d3d12_root_signature_append_ivybridge_binding(table, context,
+                            &binding, VKD3D_SHADER_BINDING_FLAG_IMAGE);
+                    break;
+
+                default:
+                    WARN("Unsupported descriptor range type %u in Ivy Bridge mode.\n",
+                            range->RangeType);
+                    return E_NOTIMPL;
+            }
+
+            range_descriptor_offset += range->NumDescriptors;
+        }
+    }
+
+    for (i = first_binding_index; i < context->binding_index; ++i)
+    {
+        const struct vkd3d_shader_resource_binding *binding =
+                &root_signature->bindings[i];
+        VkDescriptorType type =
+                d3d12_root_signature_ivybridge_descriptor_type(bindless_state, binding);
+
+        if (type == VK_DESCRIPTOR_TYPE_MAX_ENUM
+                || type > VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
+            goto done;
+
+        if (binding->register_count > UINT32_MAX - descriptor_counts[type]
+                || layout_binding_count == SIZE_MAX)
+            goto done;
+
+        descriptor_counts[type] += binding->register_count;
+        ++layout_binding_count;
+    }
+
+    if (!layout_binding_count)
+    {
+        hr = S_OK;
+        goto done;
+    }
+
+    /* Check per-set descriptor limits. */
+    if (descriptor_counts[VK_DESCRIPTOR_TYPE_SAMPLER] > limits->maxDescriptorSetSamplers
+            || descriptor_counts[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER] > limits->maxDescriptorSetUniformBuffers
+            || descriptor_counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] > limits->maxDescriptorSetStorageBuffers
+            || (uint64_t)descriptor_counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE]
+                    + descriptor_counts[VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER]
+                    > limits->maxDescriptorSetSampledImages
+            || (uint64_t)descriptor_counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE]
+                    + descriptor_counts[VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER]
+                    > limits->maxDescriptorSetStorageImages
+            || layout_binding_count > UINT32_MAX)
+    {
+        WARN("Finite root-table layout exceeds Vulkan descriptor limits.\n");
+        goto done;
+    }
+
+    if (!(vk_bindings = vkd3d_calloc(layout_binding_count, sizeof(*vk_bindings))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+
+    for (i = first_binding_index; i < context->binding_index; ++i)
+    {
+        const struct vkd3d_shader_resource_binding *binding =
+                &root_signature->bindings[i];
+        VkDescriptorType type =
+                d3d12_root_signature_ivybridge_descriptor_type(bindless_state, binding);
+        VkShaderStageFlags stages =
+                vkd3d_vk_stage_flags_from_visibility(binding->shader_visibility);
+        VkDescriptorSetLayoutBinding *vk_binding =
+                &vk_bindings[vk_binding_index++];
+
+        vk_binding->binding = binding->binding.binding;
+        vk_binding->descriptorType = type;
+        vk_binding->descriptorCount = binding->register_count;
+        vk_binding->stageFlags = stages;
+        vk_binding->pImmutableSamplers = NULL;
+    }
+
+    hr = vkd3d_create_descriptor_set_layout(root_signature->device, 0,
+            (unsigned int)layout_binding_count, vk_bindings, 0,
+            &root_signature->vk_ivybridge_table_layout);
+
+    if (SUCCEEDED(hr))
+    {
+        root_signature->ivybridge_table_set = context->vk_set;
+        root_signature->set_layouts[context->vk_set++] =
+                root_signature->vk_ivybridge_table_layout;
+        context->vk_binding = 0;
+    }
+
+done:
+    vkd3d_free(vk_bindings);
+    return hr;
+}
+
 static HRESULT d3d12_root_signature_init_root_descriptor_tables(struct d3d12_root_signature *root_signature,
         const D3D12_ROOT_SIGNATURE_DESC2 *desc, const struct d3d12_root_signature_info *info,
         struct vkd3d_descriptor_set_context *context)
@@ -878,6 +1144,9 @@ static HRESULT d3d12_root_signature_init_root_descriptor_tables(struct d3d12_roo
     uint32_t local_table_offset = 0;
     bool local_root_signature;
     bool heap;
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        return d3d12_root_signature_init_ivybridge_descriptor_tables(root_signature, desc, context);
 
     local_root_signature = !!(desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE);
 
@@ -1682,7 +1951,9 @@ static void d3d12_root_signature_update_bind_point_layout(struct d3d12_bind_poin
         const struct d3d12_root_signature_info *info)
 {
     /* Select push UBO style or push constants on a per-pipeline type basis. */
-    if ((layout->flags & VKD3D_ROOT_SIGNATURE_USE_PUSH_CONSTANT_UNIFORM_BLOCK) || info->push_descriptor_count)
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE)
+            || (layout->flags & VKD3D_ROOT_SIGNATURE_USE_PUSH_CONSTANT_UNIFORM_BLOCK)
+            || info->push_descriptor_count)
         layout->num_set_layouts = context->vk_set;
 
     if (!(layout->flags & VKD3D_ROOT_SIGNATURE_USE_PUSH_CONSTANT_UNIFORM_BLOCK))
@@ -1944,7 +2215,7 @@ static HRESULT d3d12_root_signature_init_global(struct d3d12_root_signature *roo
     if (FAILED(hr = d3d12_root_signature_init_root_descriptor_tables(root_signature, desc, &info, &context)))
         return hr;
 
-    if (d3d12_device_use_descriptor_heap(device))
+    if (d3d12_device_use_descriptor_heap(device) && !VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
     {
         if (FAILED(hr = d3d12_root_signature_init_global_mappings(root_signature, &info)))
             return hr;
@@ -2282,6 +2553,8 @@ unsigned int d3d12_root_signature_get_shader_interface_flags(const struct d3d12_
 
     if (root_signature->device->bindless_state.flags & VKD3D_BINDLESS_CBV_AS_SSBO)
         flags |= VKD3D_SHADER_INTERFACE_BINDLESS_CBV_AS_STORAGE_BUFFER;
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        flags |= VKD3D_SHADER_INTERFACE_IVYBRIDGE_COMPAT;
     if (d3d12_device_use_embedded_mutable_descriptors(root_signature->device))
         flags |= VKD3D_SHADER_INTERFACE_RAW_VA_ALIAS_DESCRIPTOR_BUFFER;
     if (d3d12_device_use_descriptor_heap(root_signature->device))

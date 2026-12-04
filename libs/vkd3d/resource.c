@@ -5883,20 +5883,29 @@ bool vkd3d_create_texture_view(struct d3d12_device *device, const struct vkd3d_t
     return true;
 }
 
-static inline void vkd3d_init_write_descriptor_set(VkWriteDescriptorSet *vk_write, const struct d3d12_desc_split *split,
-        struct vkd3d_descriptor_binding binding,
+static inline void vkd3d_init_write_descriptor_set_at(VkWriteDescriptorSet *vk_write,
+        VkDescriptorSet vk_descriptor_set, uint32_t binding, uint32_t array_element,
         VkDescriptorType vk_descriptor_type, const union vkd3d_descriptor_info *info)
 {
     vk_write->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     vk_write->pNext = NULL;
-    vk_write->dstSet = split->heap->sets[binding.set].vk_descriptor_set;
-    vk_write->dstBinding = binding.binding;
-    vk_write->dstArrayElement = split->offset;
+    vk_write->dstSet = vk_descriptor_set;
+    vk_write->dstBinding = binding;
+    vk_write->dstArrayElement = array_element;
     vk_write->descriptorCount = 1;
     vk_write->descriptorType = vk_descriptor_type;
     vk_write->pImageInfo = &info->image;
     vk_write->pBufferInfo = &info->buffer;
     vk_write->pTexelBufferView = &info->buffer_view;
+}
+
+static inline void vkd3d_init_write_descriptor_set(VkWriteDescriptorSet *vk_write,
+        const struct d3d12_desc_split *split, struct vkd3d_descriptor_binding binding,
+        VkDescriptorType vk_descriptor_type, const union vkd3d_descriptor_info *info)
+{
+    vkd3d_init_write_descriptor_set_at(vk_write,
+            split->heap->sets[binding.set].vk_descriptor_set,
+            binding.binding, split->offset, vk_descriptor_type, info);
 }
 
 static void d3d12_descriptor_heap_write_null_descriptor_template_embedded_partial(struct d3d12_device *device,

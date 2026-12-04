@@ -2647,6 +2647,15 @@ static void d3d12_command_allocator_free_resources(struct d3d12_command_allocato
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     unsigned int i;
 
+    /* Destroy temporary descriptor pools owned by this allocator. */
+    for (i = 0; i < allocator->descriptor_pool_count; ++i)
+    {
+        if (allocator->descriptor_pools[i])
+            VK_CALL(vkDestroyDescriptorPool(device->vk_device,
+                    allocator->descriptor_pools[i], NULL));
+    }
+    allocator->descriptor_pool_count = 0;
+
     for (i = 0; i < allocator->buffer_view_count; ++i)
     {
         VK_CALL(vkDestroyBufferView(device->vk_device, allocator->buffer_views[i], NULL));
@@ -2785,6 +2794,7 @@ static ULONG d3d12_command_allocator_dec_ref(struct d3d12_command_allocator *all
         vkd3d_free(allocator->views);
         vkd3d_free(allocator->pipelines);
         vkd3d_free(allocator->descriptor_heaps);
+        vkd3d_free(allocator->descriptor_pools);
         vkd3d_free(allocator->meta_allocs);
 
         if (VKD3D_CONFIG_FLAG_IS_SET(RECYCLE_COMMAND_POOLS))
