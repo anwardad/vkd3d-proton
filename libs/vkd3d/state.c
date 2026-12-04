@@ -7671,6 +7671,18 @@ static HRESULT vkd3d_bindless_state_add_binding(struct vkd3d_bindless_state *bin
         set_info->set_index = bindless_state->legacy.cbv_srv_uav_count++;
     else
         set_info->set_index = 0;
+    /* Ivy Bridge uses set_info only to classify CPU-side metadata. */
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        set_info->host_mapping_offset = 0;
+        set_info->host_mapping_descriptor_size = 0;
+        set_info->host_copy_template = NULL;
+        set_info->host_copy_template_single = NULL;
+        set_info->vk_set_layout = VK_NULL_HANDLE;
+        set_info->vk_host_set_layout = VK_NULL_HANDLE;
+        bindless_state->legacy.set_count++;
+        return S_OK;
+    }
 
     for (i = 0; i < set_info->binding_index; i++)
     {
@@ -8061,13 +8073,15 @@ static uint32_t vkd3d_bindless_state_get_bindless_flags(struct d3d12_device *dev
             }
         }
 
-        if (device_info->properties2.properties.limits.minStorageBufferOffsetAlignment > 4)
+        if (device_info->properties2.properties.limits.minStorageBufferOffsetAlignment > 4
+                && !VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
             flags |= VKD3D_SSBO_OFFSET_BUFFER;
     }
 
     /* Always use a typed offset buffer. Otherwise, we risk ending up with unbounded size on view maps.
      * Fortunately, we can place descriptors directly if we have descriptor buffers, so this is not required. */
-    if (!d3d12_device_uses_descriptor_buffers(device))
+    if (!d3d12_device_uses_descriptor_buffers(device)
+            && !VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
         flags |= VKD3D_TYPED_OFFSET_BUFFER;
 
     /* We must use root SRV and UAV due to alignment requirements for 16-bit storage,
@@ -8418,7 +8432,8 @@ static HRESULT vkd3d_bindless_state_init_legacy(struct vkd3d_bindless_state *bin
 
     bindless_state->flags = vkd3d_bindless_state_get_bindless_flags(device);
 
-    if (!d3d12_device_uses_descriptor_buffers(device))
+    if (!d3d12_device_uses_descriptor_buffers(device) &&
+            !VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
     {
         /* UBO is optional. We can fall back to SSBO if required. */
         if (device_info->vulkan_1_2_properties.maxPerStageDescriptorUpdateAfterBindSampledImages < VKD3D_MIN_VIEW_DESCRIPTOR_COUNT ||
@@ -8562,6 +8577,9 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
     const struct vkd3d_physical_device_info *device_info = &device->device_info;
 
     memset(bindless_state, 0, sizeof(*bindless_state));
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        return vkd3d_bindless_state_init_legacy(bindless_state, device);
 
     /* Basic sanity check. These are technically orthogonal to descriptor heap. */
 

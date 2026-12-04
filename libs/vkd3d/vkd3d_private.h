@@ -1682,6 +1682,8 @@ struct d3d12_descriptor_heap
 
     struct vkd3d_host_visible_buffer_range raw_va_aux_buffer;
     struct vkd3d_host_visible_buffer_range buffer_ranges;
+    /* Non-owning typed-buffer views from resource view maps. */
+    struct vkd3d_view **buffer_views;
 #ifdef VKD3D_ENABLE_DESCRIPTOR_QA
     struct vkd3d_host_visible_buffer_range descriptor_heap_info;
     struct vkd3d_cookie cookie;

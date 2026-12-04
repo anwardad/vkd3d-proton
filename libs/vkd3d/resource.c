@@ -5041,6 +5041,34 @@ void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descript
     src = d3d12_desc_decode_va(src_va);
     dst = d3d12_desc_decode_va(dst_va);
 
+    if (src.heap->buffer_views && dst.heap->buffer_views)
+        dst.heap->buffer_views[dst.offset] =
+                src.heap->buffer_views[src.offset];
+
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        flags = src.view->info.flags;
+
+        if (flags & VKD3D_DESCRIPTOR_FLAG_RAW_VA_AUX_BUFFER)
+        {
+            const VkDeviceAddress *src_vas = src.heap->raw_va_aux_buffer.host_ptr;
+            VkDeviceAddress *dst_vas = dst.heap->raw_va_aux_buffer.host_ptr;
+            dst_vas[dst.offset] = src_vas[src.offset];
+        }
+
+        if (flags & VKD3D_DESCRIPTOR_FLAG_BUFFER_OFFSET)
+        {
+            const struct vkd3d_bound_buffer_range *src_ranges = src.heap->buffer_ranges.host_ptr;
+            struct vkd3d_bound_buffer_range *dst_ranges = dst.heap->buffer_ranges.host_ptr;
+            dst_ranges[dst.offset] = src_ranges[src.offset];
+        }
+
+        *dst.types = *src.types;
+        *dst.view = *src.view;
+        return;
+    }
+
     flags = src.view->info.flags;
     set_mask = src.types->set_info_mask;
 
@@ -5113,7 +5141,8 @@ void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descript
     }
 
     if (copy_count)
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, 0, NULL, copy_count, vk_copies));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, 0, NULL, copy_count, vk_copies));
 
     if (flags & VKD3D_DESCRIPTOR_FLAG_BUFFER_OFFSET)
     {
@@ -5143,11 +5172,40 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
     src = d3d12_desc_decode_va(src_va);
     dst = d3d12_desc_decode_va(dst_va);
 
+    if (src.heap->buffer_views && dst.heap->buffer_views)
+        memcpy(dst.heap->buffer_views + dst.offset,
+                src.heap->buffer_views + src.offset,
+                sizeof(*dst.heap->buffer_views) * count);
+
+
     for (i = 0; i < count; i++)
         set_info_mask |= src.types[i].set_info_mask;
 
     memcpy(dst.view, src.view, sizeof(*dst.view) * count);
     memcpy(dst.types, src.types, sizeof(*dst.types) * count);
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        if (heap_type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+        {
+            const VkDeviceAddress *src_vas = src.heap->raw_va_aux_buffer.host_ptr;
+            VkDeviceAddress *dst_vas = dst.heap->raw_va_aux_buffer.host_ptr;
+
+            memcpy(dst_vas + dst.offset, src_vas + src.offset,
+                    sizeof(*dst_vas) * count);
+
+            if (device->bindless_state.flags & (VKD3D_TYPED_OFFSET_BUFFER | VKD3D_SSBO_OFFSET_BUFFER))
+            {
+                const struct vkd3d_bound_buffer_range *src_ranges = src.heap->buffer_ranges.host_ptr;
+                struct vkd3d_bound_buffer_range *dst_ranges = dst.heap->buffer_ranges.host_ptr;
+
+                memcpy(dst_ranges + dst.offset, src_ranges + src.offset,
+                        sizeof(*dst_ranges) * count);
+            }
+        }
+
+        return;
+    }
 
     while (set_info_mask)
     {
@@ -5193,7 +5251,8 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
     }
 
     if (copy_count)
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, 0, NULL, copy_count, vk_copies));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, 0, NULL, copy_count, vk_copies));
 }
 
 void d3d12_desc_copy(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descriptor_va_t src_va,
@@ -5903,6 +5962,13 @@ static inline void vkd3d_init_write_descriptor_set(VkWriteDescriptorSet *vk_writ
         const struct d3d12_desc_split *split, struct vkd3d_descriptor_binding binding,
         VkDescriptorType vk_descriptor_type, const union vkd3d_descriptor_info *info)
 {
+    /*
+     * Ivy Bridge descriptors are retained as CPU-side metadata.
+     * They are materialized later into finite root-table descriptor sets.
+     */
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        return;
+
     vkd3d_init_write_descriptor_set_at(vk_write,
             split->heap->sets[binding.set].vk_descriptor_set,
             binding.binding, split->offset, vk_descriptor_type, info);
@@ -5973,6 +6039,18 @@ static void d3d12_descriptor_heap_write_null_descriptor_template(vkd3d_cpu_descr
 
     desc = d3d12_desc_decode_va(desc_va);
 
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        if (desc.heap->buffer_views)
+            desc.heap->buffer_views[desc.offset] = NULL;
+
+        memset(desc.view, 0, sizeof(*desc.view));
+        memset(desc.types, 0, sizeof(*desc.types));
+
+        return;
+    }
+
+
     null_descriptor_template = &desc.heap->null_descriptor_template;
 
     /* When mutable descriptors are not supported, set a dummy type.
@@ -6016,7 +6094,8 @@ static void d3d12_descriptor_heap_write_null_descriptor_template(vkd3d_cpu_descr
         }
 
         if (num_writes)
-            VK_CALL(vkUpdateDescriptorSets(desc.heap->device->vk_device, num_writes, writes, 0, NULL));
+            if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+                VK_CALL(vkUpdateDescriptorSets(desc.heap->device->vk_device, num_writes, writes, 0, NULL));
     }
 
     desc.view->info.flags = 0;
@@ -6188,6 +6267,10 @@ void d3d12_desc_create_cbv(vkd3d_cpu_descriptor_va_t desc_va,
 
     d = d3d12_desc_decode_va(desc_va);
 
+    if (d.heap->buffer_views)
+        d.heap->buffer_views[d.offset] = NULL;
+
+
     info_index = vkd3d_bindless_state_find_set_info_index_fast(device,
             VKD3D_BINDLESS_STATE_INFO_INDEX_MUTABLE_SPLIT_RAW,
             VKD3D_BINDLESS_SET_CBV);
@@ -6281,7 +6364,8 @@ void d3d12_desc_create_cbv(vkd3d_cpu_descriptor_va_t desc_va,
 #endif
 
     if (vk_write_count)
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_writes, 0, NULL));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_writes, 0, NULL));
 
     vkd3d_descriptor_metadata_view_set_qa_cookie(d.view, resource ? resource->cookie : vkd3d_null_cookie());
     vkd3d_descriptor_debug_write_descriptor(d.heap->descriptor_heap_info.host_ptr,
@@ -6912,6 +6996,8 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
                     &bound_range, &view))
                 return;
 
+            if (d.heap->buffer_views)
+                d.heap->buffer_views[d.offset] = view;
             descriptor_info[vk_write_count].buffer_view = view ? view->vk_buffer_view : VK_NULL_HANDLE;
             vkd3d_init_write_descriptor_set(&vk_write[vk_write_count], &d, binding,
                     vk_descriptor_type, &descriptor_info[vk_write_count]);
@@ -6945,7 +7031,8 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
             d.heap->cookie, d.offset, descriptor_qa_flags, d.view->qa_cookie);
 
     if (vk_write_count)
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_write, 0, NULL));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_write, 0, NULL));
 }
 
 static void vkd3d_texture_view_desc_fixup(struct d3d12_device *device, struct vkd3d_texture_view_desc *desc)
@@ -7361,7 +7448,8 @@ static void vkd3d_create_texture_srv(vkd3d_cpu_descriptor_va_t desc_va,
         d.view->info.image.flags |= VKD3D_DESCRIPTOR_FLAG_SINGLE_DESCRIPTOR;
 
     if (vk_write_count)
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_writes, 0, NULL));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_writes, 0, NULL));
 
     vkd3d_descriptor_metadata_view_set_qa_cookie(d.view, view ? view->cookie : vkd3d_null_cookie());
     vkd3d_descriptor_debug_write_descriptor(d.heap->descriptor_heap_info.host_ptr,
@@ -7430,6 +7518,14 @@ void d3d12_desc_create_srv(vkd3d_cpu_descriptor_va_t desc_va,
         const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
 {
     bool is_buffer;
+    struct d3d12_desc_split split;
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        split = d3d12_desc_decode_va(desc_va);
+        if (split.heap->buffer_views)
+            split.heap->buffer_views[split.offset] = NULL;
+    }
 
     if (resource)
     {
@@ -7994,6 +8090,8 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
                     desc->Buffer.StructureByteStride, &bound_range, &view))
                 return;
 
+            if (d.heap->buffer_views)
+                d.heap->buffer_views[d.offset] = view;
             descriptor_info[vk_write_count].buffer_view = view ? view->vk_buffer_view : VK_NULL_HANDLE;
 
             vkd3d_init_write_descriptor_set(&vk_write[vk_write_count], &d, binding,
@@ -8045,7 +8143,8 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
             d.heap->cookie, d.offset,
             descriptor_qa_flags, d.view->qa_cookie);
 
-    VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_write, 0, NULL));
+    if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_write, 0, NULL));
 }
 
 static void vkd3d_descriptor_metadata_setup_image_view(struct vkd3d_descriptor_metadata_image_view *meta,
@@ -8291,7 +8390,8 @@ static void vkd3d_create_texture_uav(vkd3d_cpu_descriptor_va_t desc_va,
         d.view->info.image.flags |= VKD3D_DESCRIPTOR_FLAG_SINGLE_DESCRIPTOR;
 
     if (vk_write_count)
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_writes, 0, NULL));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, vk_write_count, vk_writes, 0, NULL));
 
     vkd3d_descriptor_metadata_view_set_qa_cookie(d.view, view ? view->cookie : vkd3d_null_cookie());
     vkd3d_descriptor_debug_write_descriptor(d.heap->descriptor_heap_info.host_ptr,
@@ -8364,6 +8464,14 @@ void d3d12_desc_create_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3d12_devic
         const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc)
 {
     bool is_buffer;
+    struct d3d12_desc_split split;
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        split = d3d12_desc_decode_va(desc_va);
+        if (split.heap->buffer_views)
+            split.heap->buffer_views[split.offset] = NULL;
+    }
 
     if (resource)
     {
@@ -8850,7 +8958,8 @@ void d3d12_desc_create_sampler(vkd3d_cpu_descriptor_va_t desc_va,
         descriptor_info.image.imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
         vkd3d_init_write_descriptor_set(&vk_write, &d, binding, VK_DESCRIPTOR_TYPE_SAMPLER, &descriptor_info);
-        VK_CALL(vkUpdateDescriptorSets(device->vk_device, 1, &vk_write, 0, NULL));
+        if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, 1, &vk_write, 0, NULL));
     }
 
     vkd3d_descriptor_metadata_view_set_qa_cookie(d.view, view->cookie);
@@ -9743,7 +9852,8 @@ static void d3d12_descriptor_heap_zero_initialize(struct d3d12_descriptor_heap *
         break;
     }
 
-    VK_CALL(vkUpdateDescriptorSets(device->vk_device, 1, &write, 0, NULL));
+    if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+        VK_CALL(vkUpdateDescriptorSets(device->vk_device, 1, &write, 0, NULL));
     vkd3d_free(image_infos);
     vkd3d_free(buffer_view_infos);
     vkd3d_free(buffer_infos);
@@ -10179,6 +10289,25 @@ static HRESULT d3d12_descriptor_heap_init_legacy(struct d3d12_descriptor_heap *d
     unsigned int i;
     HRESULT hr;
 
+    /* Ivy Bridge uses CPU-side descriptor metadata and finite root tables.
+     * It must not allocate the legacy bindless descriptor sets. */
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        if (FAILED(hr = d3d12_descriptor_heap_init_data_buffer(
+                descriptor_heap, device, desc)))
+            return hr;
+                    if (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+            {
+                descriptor_heap->buffer_views = vkd3d_calloc(
+                        desc->NumDescriptors,
+                        sizeof(*descriptor_heap->buffer_views));
+                if (!descriptor_heap->buffer_views)
+                    return E_OUTOFMEMORY;
+            }
+
+        return S_OK;
+    }
+
     if (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
             desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
     {
@@ -10245,7 +10374,12 @@ static HRESULT d3d12_descriptor_heap_init(struct d3d12_descriptor_heap *descript
     if (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
         descriptor_heap->gpu_va = d3d12_device_get_descriptor_heap_gpu_va(device, desc->Type);
 
-    if (d3d12_device_use_descriptor_heap(device))
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        if (FAILED(hr = d3d12_descriptor_heap_init_legacy(descriptor_heap, device, desc)))
+            goto fail;
+    }
+    else if (d3d12_device_use_descriptor_heap(device))
     {
         if (FAILED(hr = d3d12_descriptor_heap_create_descriptor_heap(descriptor_heap)))
             goto fail;
@@ -10263,11 +10397,13 @@ static HRESULT d3d12_descriptor_heap_init(struct d3d12_descriptor_heap *descript
     }
 
     /* Legacy junk that deals with mapping sets to the descriptor buffer. */
-    if (!d3d12_device_use_descriptor_heap(device))
+    if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE) &&
+            !d3d12_device_use_descriptor_heap(device))
         if (FAILED(hr = d3d12_descriptor_heap_init_legacy(descriptor_heap, device, desc)))
             goto fail;
 
-    if (d3d12_device_use_descriptor_heap(device) && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
+    if (!VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE) &&
+            d3d12_device_use_descriptor_heap(device) && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
         (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
     {
         d3d12_descriptor_heap_write_redzone_descriptors(descriptor_heap, device);
@@ -10525,6 +10661,7 @@ void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap
 {
     const struct vkd3d_vk_device_procs *vk_procs = &descriptor_heap->device->vk_procs;
     struct d3d12_device *device = descriptor_heap->device;
+    vkd3d_free(descriptor_heap->buffer_views);
 
 #ifndef VKD3D_NO_TRACE_MESSAGES
     if (descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||

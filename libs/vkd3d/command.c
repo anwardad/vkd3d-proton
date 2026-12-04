@@ -2632,6 +2632,511 @@ static void d3d12_command_allocator_retain_descriptor_heap(struct d3d12_command_
     allocator->descriptor_heaps[allocator->descriptor_heaps_count++] = heap;
 }
 
+static bool d3d12_ivybridge_get_table_offset(
+        const struct d3d12_root_signature *root_signature,
+        const struct vkd3d_pipeline_bindings *bindings,
+        uint32_t table_index, uint32_t *table_offset)
+{
+    const struct vkd3d_shader_descriptor_table *table;
+    uint64_t mask = root_signature->descriptor_table_mask;
+    unsigned int root_parameter_index;
+
+    while (mask)
+    {
+        root_parameter_index = vkd3d_bitmask_iter64(&mask);
+        table = root_signature_get_descriptor_table(root_signature,
+                root_parameter_index);
+
+        if (table->table_index == table_index)
+        {
+            *table_offset = bindings->descriptor_tables[root_parameter_index];
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static VkDescriptorType d3d12_ivybridge_descriptor_type(
+        const struct d3d12_device *device,
+        const struct vkd3d_shader_resource_binding *binding)
+{
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER)
+        return VK_DESCRIPTOR_TYPE_SAMPLER;
+
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_CBV)
+        return device->bindless_state.flags & VKD3D_BINDLESS_CBV_AS_SSBO
+                ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+
+    if (binding->flags & VKD3D_SHADER_BINDING_FLAG_IMAGE)
+        return binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_UAV
+                ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+
+    if (binding->flags & VKD3D_SHADER_BINDING_FLAG_RAW_SSBO)
+        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_UAV)
+        return VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+
+    if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_SRV)
+        return VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+
+    return VK_DESCRIPTOR_TYPE_MAX_ENUM;
+}
+
+static VkDescriptorSet d3d12_command_allocator_allocate_ivybridge_table_set(
+        struct d3d12_command_list *list,
+        const struct vkd3d_pipeline_bindings *bindings)
+{
+    struct d3d12_command_allocator *allocator = list->allocator;
+    struct d3d12_device *device = list->device;
+    const struct d3d12_root_signature *root_signature = bindings->root_signature;
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    uint32_t descriptor_counts[VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT + 1] = {0};
+    VkDescriptorPoolSize pool_sizes[VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT + 1];
+    VkDescriptorPoolCreateInfo pool_info;
+    VkDescriptorSetAllocateInfo allocate_info;
+    VkDescriptorBufferInfo *buffer_infos = NULL;
+    VkDescriptorImageInfo *image_infos = NULL;
+    VkBufferView *texel_views = NULL;
+    VkWriteDescriptorSet *writes = NULL;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
+    const struct vkd3d_shader_resource_binding *binding;
+    struct d3d12_descriptor_heap *heap;
+    struct d3d12_desc_split split;
+    const struct vkd3d_descriptor_metadata_view *metadata;
+    const struct vkd3d_unique_resource *resource;
+    const struct d3d12_resource *resource_object;
+    struct vkd3d_view *view;
+    VkDescriptorType type;
+    VkDeviceSize offset, range;
+    VkDeviceSize alignment;
+    uint32_t table_base, slot, j;
+    VkResult vr;
+    size_t buffer_count, image_count, texel_count;
+    uint32_t pool_size_count = 0;
+    uint32_t write_count = 0;
+    uint32_t buffer_offset = 0;
+    uint32_t image_offset = 0;
+    uint32_t texel_offset = 0;
+    uint32_t i;
+    size_t write_index = 0;
+
+    if (!root_signature->vk_ivybridge_table_layout)
+        return VK_NULL_HANDLE;
+
+    /*
+     * Count the descriptors in the finite table layout.
+     * Bindings belonging to other root-signature sets are excluded.
+     */
+    for (i = 0; i < root_signature->binding_count; ++i)
+    {
+        binding = &root_signature->bindings[i];
+
+        if (binding->binding.set != root_signature->ivybridge_table_set)
+            continue;
+
+        type = d3d12_ivybridge_descriptor_type(device, binding);
+
+        if (type == VK_DESCRIPTOR_TYPE_MAX_ENUM
+                || type > VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT
+                || !binding->register_count)
+        {
+            WARN("Unsupported Ivy Bridge table binding %u.\n", i);
+            goto done;
+        }
+
+        if (binding->register_count > UINT32_MAX - descriptor_counts[type])
+            goto done;
+
+        descriptor_counts[type] += binding->register_count;
+        ++write_count;
+    }
+
+    if (!write_count)
+        goto done;
+
+    for (i = 0; i <= VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; ++i)
+    {
+        if (descriptor_counts[i])
+        {
+            pool_sizes[pool_size_count].type = (VkDescriptorType)i;
+            pool_sizes[pool_size_count].descriptorCount = descriptor_counts[i];
+            ++pool_size_count;
+        }
+    }
+
+    if (!pool_size_count)
+        goto done;
+
+    buffer_count = (size_t)descriptor_counts[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER]
+            + descriptor_counts[VK_DESCRIPTOR_TYPE_STORAGE_BUFFER];
+
+    image_count = (size_t)descriptor_counts[VK_DESCRIPTOR_TYPE_SAMPLER]
+            + descriptor_counts[VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE]
+            + descriptor_counts[VK_DESCRIPTOR_TYPE_STORAGE_IMAGE];
+
+    texel_count = (size_t)descriptor_counts[VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER]
+            + descriptor_counts[VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER];
+
+    writes = vkd3d_calloc(write_count, sizeof(*writes));
+    if (!writes)
+        goto done;
+
+    if (buffer_count)
+    {
+        buffer_infos = vkd3d_calloc(buffer_count, sizeof(*buffer_infos));
+        if (!buffer_infos)
+            goto done;
+
+        for (i = 0; i < buffer_count; ++i)
+        {
+            buffer_infos[i].buffer = VK_NULL_HANDLE;
+            buffer_infos[i].offset = 0;
+            buffer_infos[i].range = VK_WHOLE_SIZE;
+        }
+    }
+
+    if (image_count)
+    {
+        image_infos = vkd3d_calloc(image_count, sizeof(*image_infos));
+        if (!image_infos)
+            goto done;
+
+        for (i = 0; i < image_count; ++i)
+            image_infos[i].imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+
+    if (texel_count)
+    {
+        texel_views = vkd3d_calloc(texel_count, sizeof(*texel_views));
+        if (!texel_views)
+            goto done;
+    }
+
+    /*
+     * Create a pool for one immutable descriptor-set snapshot.
+     * The command allocator retains the pool until Reset.
+     */
+    memset(&pool_info, 0, sizeof(pool_info));
+    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool_info.maxSets = 1;
+    pool_info.poolSizeCount = pool_size_count;
+    pool_info.pPoolSizes = pool_sizes;
+
+    if ((vr = VK_CALL(vkCreateDescriptorPool(device->vk_device,
+            &pool_info, NULL, &pool))) < 0)
+    {
+        WARN("Failed to create Ivy Bridge descriptor pool, vr %d.\n", vr);
+        goto done;
+    }
+
+    memset(&allocate_info, 0, sizeof(allocate_info));
+    allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocate_info.descriptorPool = pool;
+    allocate_info.descriptorSetCount = 1;
+    allocate_info.pSetLayouts = &root_signature->vk_ivybridge_table_layout;
+
+    if ((vr = VK_CALL(vkAllocateDescriptorSets(device->vk_device,
+            &allocate_info, &descriptor_set))) < 0)
+    {
+        WARN("Failed to allocate Ivy Bridge descriptor set, vr %d.\n", vr);
+        goto done;
+    }
+
+    /*
+     * Initialize every descriptor array slot.
+     * This avoids leaving descriptors uninitialized in a layout
+     * which does not use PARTIALLY_BOUND.
+     */
+    for (i = 0; i < root_signature->binding_count; ++i)
+    {
+        binding = &root_signature->bindings[i];
+
+        if (binding->binding.set != root_signature->ivybridge_table_set)
+            continue;
+
+        type = d3d12_ivybridge_descriptor_type(device, binding);
+
+        writes[write_index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[write_index].pNext = NULL;
+        writes[write_index].dstSet = descriptor_set;
+        writes[write_index].dstBinding = binding->binding.binding;
+        writes[write_index].dstArrayElement = 0;
+        writes[write_index].descriptorCount = binding->register_count;
+        writes[write_index].descriptorType = type;
+
+        switch (type)
+        {
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+                writes[write_index].pBufferInfo = &buffer_infos[buffer_offset];
+
+                /*
+                 * First implementation stage: materialize CBV ranges.
+                 * Raw SRV/UAV buffers are intentionally left null until
+                 * their offset-buffer and alignment rules are handled.
+                 */
+                if (binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_CBV)
+                {
+                    heap = list->descriptor_heap.buffers.resource.heap;
+
+                    if (heap && d3d12_ivybridge_get_table_offset(
+                            root_signature, bindings, binding->descriptor_table,
+                            &table_base))
+                    {
+                        split = d3d12_desc_decode_va(heap->cpu_va.ptr);
+
+                        for (j = 0; j < binding->register_count; ++j)
+                        {
+                            if (table_base > UINT32_MAX - binding->descriptor_offset
+                                    || table_base + binding->descriptor_offset > UINT32_MAX - j)
+                                continue;
+
+                            slot = table_base + binding->descriptor_offset + j;
+                            if (slot >= heap->desc.NumDescriptors)
+                                continue;
+
+                            metadata = &split.view[slot];
+
+                            if (!(metadata->info.buffer.flags
+                                    & VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE))
+                                continue;
+
+                            resource = vkd3d_va_map_deref(
+                                    &device->memory_allocator.va_map,
+                                    metadata->info.buffer.va);
+
+                            if (!resource || !resource->vk_buffer
+                                    || metadata->info.buffer.va < resource->va)
+                                continue;
+
+                            offset = metadata->info.buffer.va - resource->va;
+                            if (offset >= resource->size)
+                                continue;
+
+                            range = min((VkDeviceSize)metadata->info.buffer.range,
+                                    resource->size - offset);
+                            if (!range)
+                                continue;
+
+                            buffer_infos[buffer_offset + j].buffer = resource->vk_buffer;
+                            resource_object = CONTAINING_RECORD(resource,
+                                    struct d3d12_resource, res);
+                            buffer_infos[buffer_offset + j].offset =
+                                    resource_object->mem.offset + offset;
+                            buffer_infos[buffer_offset + j].range = range;
+                        }
+                    }
+                }
+
+                               else if (binding->flags & VKD3D_SHADER_BINDING_FLAG_RAW_SSBO)
+                {
+                    heap = list->descriptor_heap.buffers.resource.heap;
+
+                    if (heap && d3d12_ivybridge_get_table_offset(
+                            root_signature, bindings, binding->descriptor_table,
+                            &table_base))
+                    {
+                        split = d3d12_desc_decode_va(heap->cpu_va.ptr);
+
+                        alignment = d3d12_device_get_ssbo_alignment(device);
+                        if (!alignment || (alignment & (alignment - 1)))
+                        {
+                            WARN("Invalid Ivy Bridge SSBO alignment %llu.\n",
+                                    (unsigned long long)alignment);
+                            goto done;
+                        }
+
+                        for (j = 0; j < binding->register_count; ++j)
+                        {
+                            if (table_base > UINT32_MAX - binding->descriptor_offset
+                                    || table_base + binding->descriptor_offset > UINT32_MAX - j)
+                                continue;
+
+                            slot = table_base + binding->descriptor_offset + j;
+                            if (slot >= heap->desc.NumDescriptors)
+                                continue;
+
+                            metadata = &split.view[slot];
+
+                            if (!(metadata->info.buffer.flags
+                                    & VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE))
+                                continue;
+
+                            resource = vkd3d_va_map_deref(
+                                    &device->memory_allocator.va_map,
+                                    metadata->info.buffer.va);
+
+                            if (!resource || !resource->vk_buffer
+                                    || metadata->info.buffer.va < resource->va)
+                                continue;
+
+                            offset = metadata->info.buffer.va - resource->va;
+                            resource_object = CONTAINING_RECORD(resource,
+                                    struct d3d12_resource, res);
+
+                            if (offset >= resource->size
+                                    || offset >= resource_object->desc.Width)
+                                continue;
+
+                            range = min((VkDeviceSize)metadata->info.buffer.range,
+                                    min(resource->size - offset,
+                                            resource_object->desc.Width - offset));
+                            if (!range)
+                                continue;
+
+                            /*
+                             * The finite-table shader has no SSBO offset
+                             * lookup, so the descriptor offset must already
+                             * satisfy Vulkan's storage-buffer alignment.
+                             */
+                            if (offset & (alignment - 1))
+                            {
+                                WARN("Skipping unaligned Ivy Bridge raw buffer "
+                                        "descriptor (offset %llu, alignment %llu).\n",
+                                        (unsigned long long)offset,
+                                        (unsigned long long)alignment);
+                                continue;
+                            }
+
+                            if (resource_object->mem.offset > UINT64_MAX - offset)
+                                continue;
+
+                            offset += resource_object->mem.offset;
+                            if (offset & (alignment - 1))
+                            {
+                                WARN("Skipping Ivy Bridge raw buffer descriptor "
+                                        "with misaligned Vulkan buffer offset.\n");
+                                continue;
+                            }
+
+                            buffer_infos[buffer_offset + j].buffer = resource->vk_buffer;
+                            buffer_infos[buffer_offset + j].offset = offset;
+                            buffer_infos[buffer_offset + j].range = range;
+                        }
+                    }
+                }
+
+ buffer_offset += binding->register_count;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_SAMPLER:
+            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+                writes[write_index].pImageInfo = &image_infos[image_offset];
+
+                if (type == VK_DESCRIPTOR_TYPE_SAMPLER
+                        && binding->type == VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER)
+                {
+                    heap = list->descriptor_heap.buffers.sampler.heap;
+
+                    if (heap && d3d12_ivybridge_get_table_offset(
+                            root_signature, bindings, binding->descriptor_table,
+                            &table_base))
+                    {
+                        split = d3d12_desc_decode_va(heap->cpu_va.ptr);
+
+                        for (j = 0; j < binding->register_count; ++j)
+                        {
+                            if (table_base > UINT32_MAX - binding->descriptor_offset
+                                    || table_base + binding->descriptor_offset > UINT32_MAX - j)
+                                continue;
+
+                            slot = table_base + binding->descriptor_offset + j;
+                            if (slot >= heap->desc.NumDescriptors)
+                                continue;
+
+                            metadata = &split.view[slot];
+
+                            if (!(metadata->info.image.flags
+                                    & VKD3D_DESCRIPTOR_FLAG_IMAGE_VIEW))
+                                continue;
+
+                            view = metadata->info.image.view;
+                            if (!view || view->type != VKD3D_VIEW_TYPE_SAMPLER)
+                                continue;
+
+                            image_infos[image_offset + j].sampler = view->vk_sampler;
+                        }
+                    }
+                }
+
+                image_offset += binding->register_count;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+                writes[write_index].pTexelBufferView = &texel_views[texel_offset];
+
+                heap = list->descriptor_heap.buffers.resource.heap;
+                if (heap && heap->buffer_views
+                        && d3d12_ivybridge_get_table_offset(
+                                root_signature, bindings, binding->descriptor_table,
+                                &table_base))
+                {
+                    for (j = 0; j < binding->register_count; ++j)
+                    {
+                        if (table_base > UINT32_MAX - binding->descriptor_offset
+                                || table_base + binding->descriptor_offset > UINT32_MAX - j)
+                            continue;
+
+                        slot = table_base + binding->descriptor_offset + j;
+                        if (slot >= heap->desc.NumDescriptors)
+                            continue;
+
+                        view = heap->buffer_views[slot];
+                        if (!view)
+                            continue;
+
+                        texel_views[texel_offset + j] = view->vk_buffer_view;
+                    }
+                }
+
+                texel_offset += binding->register_count;
+                break;
+
+            default:
+                WARN("Unexpected Ivy Bridge descriptor type %u.\n", type);
+                goto done;
+        }
+
+        ++write_index;
+    }
+
+    VK_CALL(vkUpdateDescriptorSets(device->vk_device,
+            write_count, writes, 0, NULL));
+
+    /*
+     * Keep the pool alive for the lifetime of recorded commands.
+     * Command allocator cleanup destroys it after the allocator is reset.
+     */
+    if (!vkd3d_array_reserve((void **)&allocator->descriptor_pools,
+            &allocator->descriptor_pools_size,
+            allocator->descriptor_pool_count + 1,
+            sizeof(*allocator->descriptor_pools)))
+    {
+        WARN("Failed to retain Ivy Bridge descriptor pool.\n");
+        goto done;
+    }
+
+    allocator->descriptor_pools[allocator->descriptor_pool_count++] = pool;
+    pool = VK_NULL_HANDLE;
+
+done:
+    if (pool)
+        VK_CALL(vkDestroyDescriptorPool(device->vk_device, pool, NULL));
+
+    vkd3d_free(writes);
+    vkd3d_free(buffer_infos);
+    vkd3d_free(image_infos);
+    vkd3d_free(texel_views);
+
+    return pool ? VK_NULL_HANDLE : descriptor_set;
+}
+
+
 static void d3d12_command_list_allocator_destroyed(struct d3d12_command_list *list)
 {
     TRACE("list %p.\n", list);
@@ -7934,6 +8439,12 @@ static void d3d12_command_list_update_descriptor_heaps(struct d3d12_command_list
     const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
 
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        bindings->legacy_descriptor_set_dirty_mask = 0;
+        return;
+    }
+
     if (d3d12_device_use_descriptor_heap(list->device))
     {
         /* We don't bind legacy sets. */
@@ -8292,6 +8803,8 @@ static void d3d12_command_list_update_descriptors(struct d3d12_command_list *lis
     VkPipelineBindPoint vk_bind_point;
     VkShaderStageFlags push_stages;
     VkPipelineLayout layout;
+    const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
+    VkDescriptorSet ivybridge_table_set;
 
     if (!rs)
         return;
@@ -8303,6 +8816,25 @@ static void d3d12_command_list_update_descriptors(struct d3d12_command_list *lis
     vk_bind_point = vk_bind_point_from_pipeline_type(list->active_pipeline_type);
 
     d3d12_command_list_update_descriptor_heaps(list, bindings, vk_bind_point, layout);
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE)
+            && rs->vk_ivybridge_table_layout)
+    {
+        ivybridge_table_set =
+                d3d12_command_allocator_allocate_ivybridge_table_set(
+                        list, bindings);
+
+        if (ivybridge_table_set)
+        {
+            VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer,
+                    vk_bind_point, layout, rs->ivybridge_table_set,
+                    1, &ivybridge_table_set, 0, NULL));
+        }
+        else
+        {
+            ERR("Failed to allocate finite Ivy Bridge descriptor set.\n");
+        }
+    }
 
     if (bindings->dirty_flags & VKD3D_PIPELINE_DIRTY_STATIC_SAMPLER_SET)
         d3d12_command_list_update_static_samplers(list, bindings, vk_bind_point, layout);
@@ -14614,6 +15146,82 @@ static void STDMETHODCALLTYPE d3d12_command_list_SetDescriptorHeaps(d3d12_comman
         VKD3D_BREADCRUMB_AUX64(heap->descriptor_buffer.va);
         VKD3D_BREADCRUMB_AUX64(heap->desc.NumDescriptors);
         VKD3D_BREADCRUMB_TAG(heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ? "CBV_SRV_UAV heap" : "SAMPLER heap");
+    }
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        struct d3d12_descriptor_heap *old_resource_heap =
+                list->descriptor_heap.buffers.resource.heap;
+        struct d3d12_descriptor_heap *old_sampler_heap =
+                list->descriptor_heap.buffers.sampler.heap;
+        struct d3d12_descriptor_heap *resource_heap = NULL;
+        struct d3d12_descriptor_heap *sampler_heap = NULL;
+        struct d3d12_desc_split split;
+        bool resource_heap_changed;
+        bool sampler_heap_changed;
+        unsigned int j;
+
+        /*
+         * Keep the D3D12 heap state, but do not bind legacy Vulkan
+         * descriptor sets. The finite descriptor set is populated when
+         * the root signature is consumed.
+         */
+        for (j = 0; j < heap_count; ++j)
+        {
+            struct d3d12_descriptor_heap *heap =
+                    impl_from_ID3D12DescriptorHeap(heaps[j]);
+
+            if (!heap)
+                continue;
+
+            if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+                resource_heap = heap;
+            else if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+                sampler_heap = heap;
+        }
+
+        resource_heap_changed = old_resource_heap != resource_heap;
+        sampler_heap_changed = old_sampler_heap != sampler_heap;
+
+        list->descriptor_heap.buffers.resource.heap = resource_heap;
+        list->descriptor_heap.buffers.sampler.heap = sampler_heap;
+
+        list->cbv_srv_uav_descriptors_view = NULL;
+        if (resource_heap)
+        {
+            split = d3d12_desc_decode_va(resource_heap->cpu_va.ptr);
+            list->cbv_srv_uav_descriptors_view = split.view;
+        }
+
+        if (resource_heap_changed)
+        {
+            /*
+             * Match the ordinary heap path's root-parameter invalidation.
+             * This also covers unbinding the resource heap.
+             */
+            d3d12_command_list_invalidate_root_parameters(list,
+                    &list->graphics_bindings, false, NULL);
+            d3d12_command_list_invalidate_root_parameters(list,
+                    &list->compute_bindings, false, NULL);
+
+            list->graphics_bindings.dirty_flags |=
+                    VKD3D_PIPELINE_DIRTY_HOISTED_DESCRIPTORS;
+            list->compute_bindings.dirty_flags |=
+                    VKD3D_PIPELINE_DIRTY_HOISTED_DESCRIPTORS;
+        }
+
+        if ((resource_heap_changed || sampler_heap_changed)
+                && VKD3D_CONFIG_FLAG_IS_SET(CLEAR_TABLE_OFFSETS_ON_REBIND))
+        {
+            memset(list->graphics_bindings.descriptor_tables, 0,
+                    sizeof(list->graphics_bindings.descriptor_tables));
+            memset(list->compute_bindings.descriptor_tables, 0,
+                    sizeof(list->compute_bindings.descriptor_tables));
+        }
+
+        TRACE("Ivy Bridge descriptor heaps: resource %p, sampler %p.\n",
+                resource_heap, sampler_heap);
+        return;
     }
 
     if (d3d12_device_use_descriptor_heap(list->device))
