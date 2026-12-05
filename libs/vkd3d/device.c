@@ -2748,7 +2748,8 @@ static HRESULT vkd3d_select_physical_device(struct vkd3d_instance *instance,
         VK_CALL(vkGetPhysicalDeviceProperties(physical_devices[i], &device_properties));
         vkd3d_trace_physical_device_properties(&device_properties);
 
-        if (device_properties.apiVersion < VKD3D_MIN_API_VERSION)
+        if (device_properties.apiVersion < VKD3D_MIN_API_VERSION
+                && !VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
         {
             WARN("Physical device %u does not support required Vulkan version, ignoring.\n", i);
             continue;
@@ -3186,6 +3187,15 @@ static HRESULT vkd3d_create_vk_device(struct d3d12_device *device,
     device->vk_physical_device = physical_device;
 
     VK_CALL(vkGetPhysicalDeviceProperties(device->vk_physical_device, &device_properties));
+
+    if (device_properties.apiVersion < VKD3D_MIN_API_VERSION
+            && !VKD3D_CONFIG_FLAG_IS_SET(IVYBRIDGE))
+    {
+        WARN("Physical device %s does not support required Vulkan version.\n",
+                device_properties.deviceName);
+        return E_INVALIDARG;
+    }
+
     device->api_version = min(device_properties.apiVersion, VKD3D_MAX_API_VERSION);
 
     VK_CALL(vkGetPhysicalDeviceMemoryProperties(physical_device, &device->memory_properties));

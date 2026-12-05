@@ -488,12 +488,6 @@ static VkPhysicalDevice d3d12_find_physical_device(struct vkd3d_instance *instan
     {
         pfn_vkGetPhysicalDeviceProperties(vk_physical_devices[i], &properties2.properties);
 
-        /* Skip over physical devices below our minimum API version */
-        if (properties2.properties.apiVersion < VKD3D_MIN_API_VERSION)
-        {
-            WARN("Skipped adapter %s as it is below our minimum API version.\n", properties2.properties.deviceName);
-            continue;
-        }
 
         id_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
         id_properties.pNext = NULL;
