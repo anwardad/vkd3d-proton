@@ -10676,32 +10676,77 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
     if (FAILED(hr = vkd3d_memory_info_init(&device->memory_info, device)))
         goto out_cleanup_format_info;
 
+    INFO("IVYDIAG: global_descriptor_buffer starting.\n");
     if (FAILED(hr = vkd3d_global_descriptor_buffer_init(&device->global_descriptor_buffer, device)))
+    {
+        ERR("IVYDIAG: global_descriptor_buffer failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_memory_info;
+    }
+    INFO("IVYDIAG: global_descriptor_buffer succeeded.\n");
 
+    INFO("IVYDIAG: bindless_state starting.\n");
     if (FAILED(hr = vkd3d_bindless_state_init(&device->bindless_state, device)))
+    {
+        ERR("IVYDIAG: bindless_state failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_global_descriptor_buffer;
+    }
+    INFO("IVYDIAG: bindless_state succeeded.\n");
 
+    INFO("IVYDIAG: view_map starting.\n");
     if (FAILED(hr = vkd3d_view_map_init(&device->sampler_map.map)))
+    {
+        ERR("IVYDIAG: view_map failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_bindless_state;
+    }
+    INFO("IVYDIAG: view_map succeeded.\n");
 
+    INFO("IVYDIAG: sampler_state starting.\n");
     if (FAILED(hr = vkd3d_sampler_state_init(&device->sampler_state, device)))
+    {
+        ERR("IVYDIAG: sampler_state failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_view_map;
+    }
+    INFO("IVYDIAG: sampler_state succeeded.\n");
 
+    INFO("IVYDIAG: sparse_init_timeline starting.\n");
     if (FAILED(hr = d3d12_device_create_sparse_init_timeline(device)))
+    {
+        ERR("IVYDIAG: sparse_init_timeline failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_sampler_state;
+    }
+    INFO("IVYDIAG: sparse_init_timeline succeeded.\n");
 
+    INFO("IVYDIAG: meta_ops starting.\n");
     if (FAILED(hr = vkd3d_meta_ops_init(&device->meta_ops, device)))
+    {
+        ERR("IVYDIAG: meta_ops failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_sparse_timeline;
+    }
+    INFO("IVYDIAG: meta_ops succeeded.\n");
 
+    INFO("IVYDIAG: shader_debug_ring starting.\n");
     if (FAILED(hr = vkd3d_shader_debug_ring_init(&device->debug_ring, device)))
+    {
+        ERR("IVYDIAG: shader_debug_ring failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_meta_ops;
+    }
+    INFO("IVYDIAG: shader_debug_ring succeeded.\n");
 
+    INFO("IVYDIAG: queue_timeline_trace starting.\n");
     if (FAILED(hr = vkd3d_queue_timeline_trace_init(&device->queue_timeline_trace, device)))
+    {
+        ERR("IVYDIAG: queue_timeline_trace failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_debug_ring;
+    }
+    INFO("IVYDIAG: queue_timeline_trace succeeded.\n");
 
+    INFO("IVYDIAG: address_binding_tracker starting.\n");
     if (FAILED(hr = vkd3d_address_binding_tracker_init(&device->address_binding_tracker, device)))
+    {
+        ERR("IVYDIAG: address_binding_tracker failed, HRESULT %#x.\n", (int)hr);
         goto out_cleanup_queue_timeline_trace;
+    }
+    INFO("IVYDIAG: address_binding_tracker succeeded.\n");
 
     vkd3d_scratch_pool_init(device);
 
