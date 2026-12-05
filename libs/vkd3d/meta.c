@@ -2464,67 +2464,60 @@ HRESULT vkd3d_meta_ops_init(struct vkd3d_meta_ops *meta_ops, struct d3d12_device
 {
     HRESULT hr;
 
+#define IVYDIAG_META_INIT_STAGE(stage, expression, fail_label) \
+    do { \
+        INFO("IVYDIAG_META: %s starting.\n", stage); \
+        if (FAILED(hr = (expression))) \
+        { \
+            ERR("IVYDIAG_META: %s failed, HRESULT %#x.\n", stage, (int)hr); \
+            goto fail_label; \
+        } \
+        INFO("IVYDIAG_META: %s succeeded.\n", stage); \
+    } while (0)
+
     memset(meta_ops, 0, sizeof(*meta_ops));
     meta_ops->device = device;
 
-    if (FAILED(hr = vkd3d_meta_ops_common_init(&meta_ops->common, device)))
-        goto fail_common;
+    IVYDIAG_META_INIT_STAGE("common", vkd3d_meta_ops_common_init(&meta_ops->common, device), fail_common);
 
     if (d3d12_device_use_descriptor_heap(device))
-        if (FAILED(hr = vkd3d_clear_uav_ops_init(&meta_ops->clear_uav_heap, device, true)))
-            goto fail_clear_uav_ops_heap;
+        IVYDIAG_META_INIT_STAGE("clear_uav_heap", vkd3d_clear_uav_ops_init(&meta_ops->clear_uav_heap, device, true), fail_clear_uav_ops_heap);
 
-    if (FAILED(hr = vkd3d_clear_uav_ops_init(&meta_ops->clear_uav_legacy, device, false)))
-        goto fail_clear_uav_ops_legacy;
+    IVYDIAG_META_INIT_STAGE("clear_uav_legacy", vkd3d_clear_uav_ops_init(&meta_ops->clear_uav_legacy, device, false), fail_clear_uav_ops_legacy);
 
     if (d3d12_device_use_descriptor_heap(device))
-        if (FAILED(hr = vkd3d_copy_image_ops_init(&meta_ops->copy_image_heap, device, true)))
-            goto fail_copy_image_heap_ops;
+        IVYDIAG_META_INIT_STAGE("copy_image_heap", vkd3d_copy_image_ops_init(&meta_ops->copy_image_heap, device, true), fail_copy_image_heap_ops);
 
-    if (FAILED(hr = vkd3d_copy_image_ops_init(&meta_ops->copy_image_legacy, device, false)))
-        goto fail_copy_image_legacy_ops;
+    IVYDIAG_META_INIT_STAGE("copy_image_legacy", vkd3d_copy_image_ops_init(&meta_ops->copy_image_legacy, device, false), fail_copy_image_legacy_ops);
 
     if (d3d12_device_use_descriptor_heap(device))
-        if (FAILED(hr = vkd3d_copy_buffer_image_ops_init(&meta_ops->copy_buffer_image_heap, device, true)))
-            goto fail_copy_buffer_image_heap_ops;
+        IVYDIAG_META_INIT_STAGE("copy_buffer_image_heap", vkd3d_copy_buffer_image_ops_init(&meta_ops->copy_buffer_image_heap, device, true), fail_copy_buffer_image_heap_ops);
 
-    if (FAILED(hr = vkd3d_copy_buffer_image_ops_init(&meta_ops->copy_buffer_image_legacy, device, false)))
-        goto fail_copy_buffer_image_legacy_ops;
+    IVYDIAG_META_INIT_STAGE("copy_buffer_image_legacy", vkd3d_copy_buffer_image_ops_init(&meta_ops->copy_buffer_image_legacy, device, false), fail_copy_buffer_image_legacy_ops);
 
     if (d3d12_device_use_descriptor_heap(device))
-        if (FAILED(hr = vkd3d_resolve_image_ops_init(&meta_ops->resolve_image_heap, device, true)))
-            goto fail_resolve_image_heap_ops;
+        IVYDIAG_META_INIT_STAGE("resolve_image_heap", vkd3d_resolve_image_ops_init(&meta_ops->resolve_image_heap, device, true), fail_resolve_image_heap_ops);
 
-    if (FAILED(hr = vkd3d_resolve_image_ops_init(&meta_ops->resolve_image_legacy, device, false)))
-        goto fail_resolve_image_legacy_ops;
+    IVYDIAG_META_INIT_STAGE("resolve_image_legacy", vkd3d_resolve_image_ops_init(&meta_ops->resolve_image_legacy, device, false), fail_resolve_image_legacy_ops);
 
-    if (FAILED(hr = vkd3d_swapchain_ops_init(&meta_ops->swapchain, device)))
-        goto fail_swapchain_ops;
+    IVYDIAG_META_INIT_STAGE("swapchain", vkd3d_swapchain_ops_init(&meta_ops->swapchain, device), fail_swapchain_ops);
 
-    if (FAILED(hr = vkd3d_query_ops_init(&meta_ops->query, device)))
-        goto fail_query_ops;
+    IVYDIAG_META_INIT_STAGE("query", vkd3d_query_ops_init(&meta_ops->query, device), fail_query_ops);
 
-    if (FAILED(hr = vkd3d_predicate_ops_init(&meta_ops->predicate, device)))
-        goto fail_predicate_ops;
+    IVYDIAG_META_INIT_STAGE("predicate", vkd3d_predicate_ops_init(&meta_ops->predicate, device), fail_predicate_ops);
 
-    if (FAILED(hr = vkd3d_execute_indirect_ops_init(&meta_ops->execute_indirect, device)))
-        goto fail_execute_indirect_ops;
+    IVYDIAG_META_INIT_STAGE("execute_indirect", vkd3d_execute_indirect_ops_init(&meta_ops->execute_indirect, device), fail_execute_indirect_ops);
 
-    if (FAILED(hr = vkd3d_multi_dispatch_indirect_ops_init(&meta_ops->multi_dispatch_indirect, device)))
-        goto fail_multi_dispatch_indirect_ops;
+    IVYDIAG_META_INIT_STAGE("multi_dispatch_indirect", vkd3d_multi_dispatch_indirect_ops_init(&meta_ops->multi_dispatch_indirect, device), fail_multi_dispatch_indirect_ops);
 
-    if (FAILED(hr = vkd3d_dstorage_ops_init(&meta_ops->dstorage, device)))
-        goto fail_dstorage_ops;
+    IVYDIAG_META_INIT_STAGE("dstorage", vkd3d_dstorage_ops_init(&meta_ops->dstorage, device), fail_dstorage_ops);
 
     if (d3d12_device_use_descriptor_heap(device))
-        if (FAILED(hr = vkd3d_sampler_feedback_ops_init(&meta_ops->sampler_feedback_heap, device, true)))
-            goto fail_sampler_feedback_heap;
+        IVYDIAG_META_INIT_STAGE("sampler_feedback_heap", vkd3d_sampler_feedback_ops_init(&meta_ops->sampler_feedback_heap, device, true), fail_sampler_feedback_heap);
 
-    if (FAILED(hr = vkd3d_sampler_feedback_ops_init(&meta_ops->sampler_feedback_legacy, device, false)))
-        goto fail_sampler_feedback_legacy;
+    IVYDIAG_META_INIT_STAGE("sampler_feedback_legacy", vkd3d_sampler_feedback_ops_init(&meta_ops->sampler_feedback_legacy, device, false), fail_sampler_feedback_legacy);
 
-    if (FAILED(hr = vkd3d_workgraph_ops_init(&meta_ops->workgraph, device)))
-        goto fail_workgraphs;
+    IVYDIAG_META_INIT_STAGE("workgraph", vkd3d_workgraph_ops_init(&meta_ops->workgraph, device), fail_workgraphs);
 
     return S_OK;
 
@@ -2564,6 +2557,7 @@ fail_clear_uav_ops_heap:
     vkd3d_meta_ops_common_cleanup(&meta_ops->common, device);
 fail_common:
     return hr;
+#undef IVYDIAG_META_INIT_STAGE
 }
 
 HRESULT vkd3d_meta_ops_cleanup(struct vkd3d_meta_ops *meta_ops, struct d3d12_device *device)
