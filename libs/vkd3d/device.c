@@ -2665,10 +2665,12 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
         return E_INVALIDARG;
     }
 
-    if (!physical_device_info->maintenance_5_features.maintenance5 ||
-            !physical_device_info->maintenance_6_features.maintenance6)
+    /* maintenance5 is required for vkCmdBindIndexBuffer2KHR.
+     * maintenance6 is not consumed by the current device/command paths, so
+     * do not reject a device solely because maintenance6 is unavailable. */
+    if (!physical_device_info->maintenance_5_features.maintenance5)
     {
-        ERR("maintenance5 and/or maintenance6 not supported by this implementation. This is required for correct operation.\n");
+        ERR("maintenance5 is not supported by this implementation. This is required for correct operation.\n");
         return E_INVALIDARG;
     }
 
