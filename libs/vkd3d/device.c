@@ -67,6 +67,8 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
 {
     /* KHR extensions */
     VK_EXTENSION(KHR_PUSH_DESCRIPTOR, KHR_push_descriptor),
+    VK_EXTENSION(KHR_DYNAMIC_RENDERING, KHR_dynamic_rendering),
+    VK_EXTENSION(KHR_SYNCHRONIZATION_2, KHR_synchronization2),
     VK_EXTENSION(KHR_PIPELINE_LIBRARY, KHR_pipeline_library),
     VK_EXTENSION_DISABLE_COND(KHR_RAY_TRACING_PIPELINE, KHR_ray_tracing_pipeline, VKD3D_CONFIG_FLAG_STATIC(NO_DXR)),
     VK_EXTENSION_DISABLE_COND(KHR_ACCELERATION_STRUCTURE, KHR_acceleration_structure, VKD3D_CONFIG_FLAG_STATIC(NO_DXR)),
@@ -1224,10 +1226,13 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
     VkPhysicalDeviceLayeredApiVulkanPropertiesKHR vk_layered_props;
     VkPhysicalDeviceLayeredApiPropertiesListKHR layered_props_list;
     struct vkd3d_vulkan_info *vulkan_info = &device->vk_info;
+    VkPhysicalDeviceProperties physical_device_properties;
     VkPhysicalDeviceLayeredApiPropertiesKHR layered_props;
     VkPhysicalDeviceDriverPropertiesKHR real_driver_props;
 
     memset(info, 0, sizeof(*info));
+
+    VK_CALL(vkGetPhysicalDeviceProperties(device->vk_physical_device, &physical_device_properties));
 
     info->features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     info->properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
@@ -1242,10 +1247,28 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
     info->vulkan_1_2_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
     vk_prepend_struct(&info->properties2, &info->vulkan_1_2_properties);
 
-    info->vulkan_1_3_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    vk_prepend_struct(&info->features2, &info->vulkan_1_3_features);
-    info->vulkan_1_3_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
-    vk_prepend_struct(&info->properties2, &info->vulkan_1_3_properties);
+    /* Vulkan 1.3 aggregate structures are only valid for 1.3-capable physical devices.
+     * On Vulkan 1.2, use the promoted KHR feature structures below instead. */
+    if (physical_device_properties.apiVersion >= VK_API_VERSION_1_3)
+    {
+        info->vulkan_1_3_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+        vk_prepend_struct(&info->features2, &info->vulkan_1_3_features);
+        info->vulkan_1_3_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
+        vk_prepend_struct(&info->properties2, &info->vulkan_1_3_properties);
+    }
+    else
+    {
+        if (vulkan_info->KHR_dynamic_rendering)
+        {
+            info->dynamic_rendering_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+            vk_prepend_struct(&info->features2, &info->dynamic_rendering_features);
+        }
+        if (vulkan_info->KHR_synchronization2)
+        {
+            info->synchronization2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+            vk_prepend_struct(&info->features2, &info->synchronization2_features);
+        }
+    }
 
     if (vulkan_info->KHR_push_descriptor)
     {
@@ -2482,6 +2505,14 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     vkd3d_trace_physical_device_limits(physical_device_info);
 
     features = &physical_device_info->features2.features;
+
+    if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
+            (!physical_device_info->dynamic_rendering_features.dynamicRendering ||
+             !physical_device_info->synchronization2_features.synchronization2))
+    {
+        ERR("Vulkan 1.2 device lacks VK_KHR_dynamic_rendering or VK_KHR_synchronization2 feature support.\\n");
+        return E_INVALIDARG;
+    }
 
     if (!features->sparseResidencyBuffer || !features->sparseResidencyImage2D)
     {
