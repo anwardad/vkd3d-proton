@@ -106,7 +106,6 @@ HRESULT vkd3d_create_buffer_explicit_usage(struct d3d12_device *device,
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkBufferUsageFlags2CreateInfoKHR flags2;
     VkBufferCreateInfo buffer_info;
-    VkDeviceSize max_buffer_size = 0;
     VkResult vr;
 
     memset(&buffer_info, 0, sizeof(buffer_info));
@@ -211,6 +210,7 @@ HRESULT vkd3d_create_buffer(struct d3d12_device *device,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC1 *desc, const char *tag, VkBuffer *vk_buffer)
 {
+    VkDeviceSize max_buffer_size = 0;
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkBufferDeviceAddressAlignmentAllocateInfoVALVE alignment_info;
     VkExternalMemoryBufferCreateInfo external_info;
