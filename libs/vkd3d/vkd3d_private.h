@@ -131,6 +131,7 @@ struct vkd3d_vulkan_info
     bool KHR_dynamic_rendering;
     bool KHR_synchronization2;
     bool KHR_maintenance4;
+    bool KHR_copy_commands2;
     bool EXT_subgroup_size_control;
     bool KHR_ray_tracing_pipeline;
     bool KHR_acceleration_structure;
