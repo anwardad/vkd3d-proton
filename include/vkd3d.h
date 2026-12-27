@@ -50,7 +50,7 @@
 
 #include <stdbool.h>
 
-#define VKD3D_MIN_API_VERSION VK_API_VERSION_1_3
+#define VKD3D_MIN_API_VERSION VK_API_VERSION_1_2
 #define VKD3D_MAX_API_VERSION VK_API_VERSION_1_3
 
 #ifdef __cplusplus
