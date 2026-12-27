@@ -120,6 +120,56 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
+            /* Also write and copy a real sampler into the final slot. This
+             * verifies that the sampler descriptor set and its host-side
+             * metadata are initialized and addressable through slot 255. */
+            {
+                ID3D12DescriptorHeap *cpu_sampler_heap;
+                D3D12_SAMPLER_DESC sampler_desc;
+                D3D12_CPU_DESCRIPTOR_HANDLE src_handle, dst_handle;
+                UINT descriptor_size;
+
+                heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+                heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+                heap_desc.NumDescriptors = 1;
+                cpu_sampler_heap = NULL;
+                hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                        &IID_ID3D12DescriptorHeap, (void **)&cpu_sampler_heap);
+                ok(hr == S_OK, "Failed to create bounded CPU sampler heap, hr %#x.\\n", (int)hr);
+
+                heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+                heap_desc.NumDescriptors = 256;
+                heap = NULL;
+                hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                        &IID_ID3D12DescriptorHeap, (void **)&heap);
+                ok(hr == S_OK, "Failed to recreate maximum bounded sampler heap, hr %#x.\\n", (int)hr);
+
+                if (SUCCEEDED(hr) && cpu_sampler_heap)
+                {
+                    memset(&sampler_desc, 0, sizeof(sampler_desc));
+                    sampler_desc.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+                    sampler_desc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                    sampler_desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                    sampler_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+
+                    src_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_sampler_heap);
+                    ID3D12Device_CreateSampler(device, &sampler_desc, src_handle);
+
+                    descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
+                            D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
+                    dst_handle.ptr += (SIZE_T)descriptor_size * 255;
+
+                    ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
+                            D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    ID3D12DescriptorHeap_Release(heap);
+                    heap = NULL;
+                }
+
+                if (cpu_sampler_heap)
+                    ID3D12DescriptorHeap_Release(cpu_sampler_heap);
+            }
+
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             /* Exercise a real descriptor write and copy at the final shader-visible
              * slot. Heap creation alone does not prove that the Vulkan descriptor
