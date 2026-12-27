@@ -198,7 +198,10 @@ static dxil_spv_bool dxil_remap_inner(
                     if (d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_RT_ACCELERATION_STRUCTURE)
                         vk_binding->descriptor_type = DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_IDENTITY;
                     else if (descriptor_type == VKD3D_SHADER_DESCRIPTOR_TYPE_CBV)
-                        vk_binding->descriptor_type = DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_UBO;
+                        vk_binding->descriptor_type = (remap->shader_interface_flags &
+                                VKD3D_SHADER_INTERFACE_BINDLESS_CBV_AS_STORAGE_BUFFER)
+                                ? DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_SSBO_SCALAR_ALIGNED
+                                : DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_UBO;
                     else
                         vk_binding->descriptor_type = DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_SSBO_SCALAR_ALIGNED;
 
