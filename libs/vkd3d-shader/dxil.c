@@ -394,7 +394,18 @@ static dxil_spv_bool dxil_srv_remap(void *userdata, const dxil_spv_d3d_binding *
     else
     {
         vk_binding->buffer_binding.descriptor_type = DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_TEXEL_BUFFER;
-        if (shader_interface_info->flags & VKD3D_SHADER_INTERFACE_TYPED_OFFSET_BUFFER)
+        if (shader_interface_info->flags & VKD3D_SHADER_INTERFACE_BOUNDED_DESCRIPTOR_HEAP)
+    {
+        const struct dxil_spv_option_bounded_descriptor_heap helper =
+                { { DXIL_SPV_OPTION_BOUNDED_DESCRIPTOR_HEAP }, DXIL_SPV_TRUE };
+        if (dxil_spv_converter_add_option(converter, &helper.base) != DXIL_SPV_SUCCESS)
+        {
+            ERR("dxil-spirv does not support BOUNDED_DESCRIPTOR_HEAP.\\n");
+            return VKD3D_ERROR_NOT_IMPLEMENTED;
+        }
+    }
+
+    if (shader_interface_info->flags & VKD3D_SHADER_INTERFACE_TYPED_OFFSET_BUFFER)
         {
             vk_binding->offset_binding.set = shader_interface_info->offset_buffer_binding->set;
             vk_binding->offset_binding.binding = shader_interface_info->offset_buffer_binding->binding;
