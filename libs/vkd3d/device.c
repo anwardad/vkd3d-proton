@@ -2584,7 +2584,7 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
             !vulkan_info->KHR_copy_commands2)
     {
-        ERR("Vulkan 1.2 device lacks VK_KHR_copy_commands2 or VK_KHR_maintenance4 support.\n");
+        ERR("Vulkan 1.2 device lacks VK_KHR_copy_commands2 support.\n");
         return E_INVALIDARG;
     }
 
@@ -2705,11 +2705,18 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     physical_device_info->vulkan_1_2_features.imagelessFramebuffer = VK_FALSE;
     physical_device_info->vulkan_1_2_features.vulkanMemoryModelAvailabilityVisibilityChains = VK_FALSE;
 
-    physical_device_info->vulkan_1_3_features.robustImageAccess = VK_FALSE;
-    physical_device_info->vulkan_1_3_features.inlineUniformBlock = VK_FALSE;
-    physical_device_info->vulkan_1_3_features.descriptorBindingInlineUniformBlockUpdateAfterBind = VK_FALSE;
-    physical_device_info->vulkan_1_3_features.privateData = VK_FALSE;
-    physical_device_info->vulkan_1_3_features.textureCompressionASTC_HDR = VK_FALSE;
+    /* The Vulkan 1.3 aggregate feature structure is only queried and chained
+     * for 1.3 devices. Do not touch its fields on a Vulkan 1.2 device; the
+     * corresponding promoted features are either core 1.2 or queried through
+     * their extension-specific structures. */
+    if (physical_device_info->properties2.properties.apiVersion >= VK_API_VERSION_1_3)
+    {
+        physical_device_info->vulkan_1_3_features.robustImageAccess = VK_FALSE;
+        physical_device_info->vulkan_1_3_features.inlineUniformBlock = VK_FALSE;
+        physical_device_info->vulkan_1_3_features.descriptorBindingInlineUniformBlockUpdateAfterBind = VK_FALSE;
+        physical_device_info->vulkan_1_3_features.privateData = VK_FALSE;
+        physical_device_info->vulkan_1_3_features.textureCompressionASTC_HDR = VK_FALSE;
+    }
 
     if (!physical_device_info->fragment_shading_rate_features.primitiveFragmentShadingRate)
         physical_device_info->mesh_shader_features.primitiveFragmentShadingRateMeshShader = VK_FALSE;
