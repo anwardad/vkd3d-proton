@@ -1566,7 +1566,7 @@ HRESULT vkd3d_load_vk_instance_procs(struct vkd3d_vk_instance_procs *procs,
         memcpy(khr_name + sizeof(#name) - 1, "KHR", sizeof("KHR")); \
         if (!(procs->name = (void *)procs->vkGetDeviceProcAddr(device, khr_name))) \
         { \
-            ERR("Could not get device proc addr for '" #name "' or its KHR alias.\\n"); \
+            ERR("Could not get device proc addr for '" #name "' or its KHR alias.\n"); \
             return E_FAIL; \
         } \
     }
