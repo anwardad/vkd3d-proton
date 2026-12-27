@@ -1713,7 +1713,7 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
                 min(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, info->memory_requirements.alignment);
 
             assert(allocation->flags & VKD3D_ALLOCATION_FLAG_GLOBAL_BUFFER);
-            assert(request_bda);
+            assert(request_bda || (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED));
 
             if (FAILED(hr = vkd3d_allocation_assign_gpu_address(allocation, device, allocator)))
             {
