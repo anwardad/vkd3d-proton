@@ -207,6 +207,15 @@ static dxil_spv_bool dxil_remap_inner(
                 }
                 else
                 {
+                    if (remap->shader_interface_flags & VKD3D_SHADER_INTERFACE_BOUNDED_DESCRIPTOR_HEAP)
+                    {
+                        /* Bounded mode deliberately assigns software GPU VAs.
+                         * Never emit a BDA root descriptor in this mode. If
+                         * the root address cannot meet the physical SSBO
+                         * alignment, reject this shader binding instead. */
+                        return DXIL_SPV_FALSE;
+                    }
+
                     /* In some cases we cannot use SSBOs due to alignment requirements.
                      * Just fallback to good old BDA. */
                     vk_binding->descriptor_type = DXIL_SPV_VULKAN_DESCRIPTOR_TYPE_BUFFER_DEVICE_ADDRESS;
