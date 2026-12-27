@@ -4902,6 +4902,18 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
         struct d3d12_resource **resource)
 {
     const struct vkd3d_format *format;
+    /* Reserved buffers need a real Vulkan device address for sparse binding and
+     * shader-visible VA lookups. Bounded legacy mode deliberately avoids
+     * VK_KHR_buffer_device_address, so do not create a resource that would
+     * later call vkGetBufferDeviceAddress() on an unsupported device. Sparse
+     * images do not use this buffer-address path and remain available. */
+    if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+    {
+        FIXME("Reserved buffer resources are not supported in bounded descriptor mode.\\n");
+        return E_NOTIMPL;
+    }
+
     struct d3d12_resource *object;
     HRESULT hr;
 
