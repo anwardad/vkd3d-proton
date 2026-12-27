@@ -1561,12 +1561,18 @@ HRESULT vkd3d_load_vk_instance_procs(struct vkd3d_vk_instance_procs *procs,
 #define LOAD_DEVICE_PFN(name) \
     if (!(procs->name = (void *)procs->vkGetDeviceProcAddr(device, #name))) \
     { \
-        char khr_name[sizeof(#name) + 3]; \
-        memcpy(khr_name, #name, sizeof(#name) - 1); \
-        memcpy(khr_name + sizeof(#name) - 1, "KHR", sizeof("KHR")); \
-        if (!(procs->name = (void *)procs->vkGetDeviceProcAddr(device, khr_name))) \
+        char alias_name[sizeof(#name) + 3]; \
+        memcpy(alias_name, #name, sizeof(#name) - 1); \
+        memcpy(alias_name + sizeof(#name) - 1, "KHR", sizeof("KHR")); \
+        procs->name = (void *)procs->vkGetDeviceProcAddr(device, alias_name); \
+        if (!procs->name) \
         { \
-            ERR("Could not get device proc addr for '" #name "' or its KHR alias.\n"); \
+            memcpy(alias_name + sizeof(#name) - 1, "EXT", sizeof("EXT")); \
+            procs->name = (void *)procs->vkGetDeviceProcAddr(device, alias_name); \
+        } \
+        if (!procs->name) \
+        { \
+            ERR("Could not get device proc addr for '" #name "' or its KHR/EXT aliases.\\n"); \
             return E_FAIL; \
         } \
     }
