@@ -8343,7 +8343,7 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
          * path on devices which cannot legally execute that capability. */
         if (!device_info->vulkan_1_1_features.variablePointersStorageBuffer)
         {
-            ERR("Bounded descriptor mode requires variablePointersStorageBuffer.\\n");
+            ERR("Bounded descriptor mode requires variablePointersStorageBuffer.\n");
             return E_NOTIMPL;
         }
 
