@@ -7525,7 +7525,9 @@ static HRESULT vkd3d_bindless_state_add_binding(struct vkd3d_bindless_state *bin
     /* If we have descriptor buffers, we don't need host descriptor set layouts at all. We'll just malloc manually. */
     if (!d3d12_device_uses_descriptor_buffers(device))
     {
-        vk_binding->descriptorCount = d3d12_max_host_descriptor_count_from_heap_type(device, set_info->heap_type);
+        vk_binding->descriptorCount = bindless_state->flags & VKD3D_BINDLESS_BOUNDED
+                ? VKD3D_BOUNDED_DESCRIPTOR_COUNT
+                : d3d12_max_host_descriptor_count_from_heap_type(device, set_info->heap_type);
 
         if (bindless_state->flags & VKD3D_BINDLESS_BOUNDED)
         {
