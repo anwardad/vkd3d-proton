@@ -33,6 +33,9 @@ void test_bindless_heap_sm66_uav_counter(void)
     ID3D12Resource *resource;
     struct resource_readback rb;
     static const uint32_t counts[] = { 129, 234, 22, 31 };
+    const char *config = getenv("VKD3D_CONFIG");
+    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 252 : 0;
+    unsigned int descriptor_heap_size = descriptor_index_base ? 256 : 4;
     unsigned int i;
     HRESULT hr;
 
@@ -65,7 +68,10 @@ void test_bindless_heap_sm66_uav_counter(void)
 
     resource = create_default_buffer(context.device, D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature, bindless_heap_sm66_uav_counter_dxil);
-    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4);
+    /* In bounded mode, exercise the final four slots, including index 255.
+     * The normal path keeps the original compact four-entry test heap. */
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            descriptor_heap_size);
 
     memset(&uav_desc, 0, sizeof(uav_desc));
     for (i = 0; i < 4; i++)
@@ -76,7 +82,8 @@ void test_bindless_heap_sm66_uav_counter(void)
         uav_desc.Buffer.FirstElement = 1 + i;
         uav_desc.Buffer.NumElements = 1;
         uav_desc.Buffer.StructureByteStride = 4;
-        ID3D12Device_CreateUnorderedAccessView(context.device, resource, resource, &uav_desc, get_cpu_descriptor_handle(&context, heap, i));
+        ID3D12Device_CreateUnorderedAccessView(context.device, resource, resource, &uav_desc,
+                get_cpu_descriptor_handle(&context, heap, descriptor_index_base + i));
     }
 
     ID3D12GraphicsCommandList_SetDescriptorHeaps(context.list, 1, &heap);
@@ -84,7 +91,8 @@ void test_bindless_heap_sm66_uav_counter(void)
     ID3D12GraphicsCommandList_SetPipelineState(context.list, context.pipeline_state);
     for (i = 0; i < 4; i++)
     {
-        ID3D12GraphicsCommandList_SetComputeRoot32BitConstant(context.list, 0, i, 0);
+        ID3D12GraphicsCommandList_SetComputeRoot32BitConstant(context.list, 0,
+                descriptor_index_base + i, 0);
         ID3D12GraphicsCommandList_Dispatch(context.list, counts[i], 1, 1);
     }
 
