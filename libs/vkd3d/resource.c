@@ -10461,7 +10461,7 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
         if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
                 desc->NumDescriptors > VKD3D_BOUNDED_DESCRIPTOR_COUNT)
         {
-            WARN("Bounded descriptor mode supports at most %u descriptors per shader-visible heap.\\n",
+            WARN("Bounded descriptor mode supports at most %u descriptors per shader-visible heap.\n",
                     VKD3D_BOUNDED_DESCRIPTOR_COUNT);
             return E_INVALIDARG;
         }
