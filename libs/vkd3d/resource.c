@@ -11484,6 +11484,7 @@ HRESULT vkd3d_global_descriptor_buffer_init(struct vkd3d_global_descriptor_buffe
             !device->device_info.vulkan_1_2_features.shaderStorageTexelBufferArrayNonUniformIndexing ||
             !device->device_info.vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing ||
             !device->device_info.vulkan_1_2_features.descriptorBindingVariableDescriptorCount ||
+            VKD3D_CONFIG_FLAG_IS_SET(FORCE_BOUNDED_DESCRIPTOR_HEAP) ||
             requires_offset_buffer)
         return S_OK;
 
