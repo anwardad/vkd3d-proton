@@ -124,6 +124,7 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
     VK_EXTENSION(EXT_SHADER_STENCIL_EXPORT, EXT_shader_stencil_export),
     VK_EXTENSION(EXT_TRANSFORM_FEEDBACK, EXT_transform_feedback),
     VK_EXTENSION(EXT_VERTEX_ATTRIBUTE_DIVISOR, EXT_vertex_attribute_divisor),
+    VK_EXTENSION(EXT_EXTENDED_DYNAMIC_STATE, EXT_extended_dynamic_state),
     VK_EXTENSION(EXT_EXTENDED_DYNAMIC_STATE_2, EXT_extended_dynamic_state2),
     VK_EXTENSION(EXT_EXTENDED_DYNAMIC_STATE_3, EXT_extended_dynamic_state3),
     VK_EXTENSION(EXT_EXTERNAL_MEMORY_HOST, EXT_external_memory_host),
@@ -1382,6 +1383,12 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
         vk_prepend_struct(&info->properties2, &info->vertex_divisor_properties);
     }
 
+    if (vulkan_info->EXT_extended_dynamic_state)
+    {
+        info->extended_dynamic_state_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
+        vk_prepend_struct(&info->features2, &info->extended_dynamic_state_features);
+    }
+
     if (vulkan_info->EXT_extended_dynamic_state2)
     {
         info->extended_dynamic_state2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT;
@@ -2562,6 +2569,21 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
              !physical_device_info->synchronization2_features.synchronization2))
     {
         ERR("Vulkan 1.2 device lacks VK_KHR_dynamic_rendering or VK_KHR_synchronization2 feature support.\n");
+        return E_INVALIDARG;
+    }
+
+    if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
+            (!vulkan_info->EXT_extended_dynamic_state ||
+             !physical_device_info->extended_dynamic_state_features.extendedDynamicState))
+    {
+        ERR("Vulkan 1.2 device lacks VK_EXT_extended_dynamic_state support.\n");
+        return E_INVALIDARG;
+    }
+
+    if (physical_device_info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 &&
+            !physical_device_info->vulkan_1_3_features.extendedDynamicState)
+    {
+        ERR("Vulkan 1.3 device lacks extendedDynamicState feature support.\n");
         return E_INVALIDARG;
     }
 
