@@ -866,7 +866,7 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
                 { { DXIL_SPV_OPTION_BOUNDED_DESCRIPTOR_HEAP }, DXIL_SPV_TRUE };
         if (dxil_spv_converter_add_option(converter, &helper.base) != DXIL_SPV_SUCCESS)
         {
-            ERR("dxil-spirv does not support BOUNDED_DESCRIPTOR_HEAP.\\n");
+            ERR("dxil-spirv does not support BOUNDED_DESCRIPTOR_HEAP.\n");
             return VKD3D_ERROR_NOT_IMPLEMENTED;
         }
     }
