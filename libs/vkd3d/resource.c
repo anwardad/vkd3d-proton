@@ -192,7 +192,8 @@ VkBufferUsageFlags2 vkd3d_device_get_buffer_usage(struct d3d12_device *device, c
     if (device->device_info.memory_decompression_features.memoryDecompression)
         usage |= VK_BUFFER_USAGE_2_MEMORY_DECOMPRESSION_BIT_EXT;
 
-    if (d3d12_device_supports_ray_tracing_tier_1_0(device))
+    if (!(device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            d3d12_device_supports_ray_tracing_tier_1_0(device))
     {
         /* Allows us to place GENERIC acceleration structures on top of VkBuffers.
          * This should only be allowed on non-host visible heaps. UPLOAD / READBACK is banned
@@ -5345,6 +5346,15 @@ bool vkd3d_create_acceleration_structure_view(struct d3d12_device *device, const
     struct vkd3d_view *object;
     bool broken_rtas_dac;
     VkResult result;
+
+    /* Generic acceleration-structure views require real Vulkan buffer device
+     * addresses. The bounded legacy path deliberately uses host-side VA
+     * translation and cannot safely provide an address to Vulkan RT APIs. */
+    if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
+    {
+        FIXME("Acceleration-structure views are not supported in bounded descriptor mode.\\n");
+        return false;
+    }
 
     buffer_address = vkd3d_get_buffer_device_address(device, desc->buffer) + desc->offset;
 
