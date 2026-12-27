@@ -8161,10 +8161,10 @@ static HRESULT vkd3d_bindless_state_init_legacy(struct vkd3d_bindless_state *bin
 
     if (bindless_state->flags & VKD3D_BINDLESS_BOUNDED)
     {
+        /* Use SSBO-backed views and ordinary push descriptors for root
+         * descriptors. HD 4000 does not expose bufferDeviceAddress. */
         bindless_state->flags |= VKD3D_BINDLESS_CBV_AS_SSBO |
-                VKD3D_BINDLESS_RAW_SSBO | VKD3D_TYPED_OFFSET_BUFFER |
-                VKD3D_RAW_VA_ROOT_DESCRIPTOR_SRV_UAV |
-                VKD3D_RAW_VA_ROOT_DESCRIPTOR_CBV;
+                VKD3D_BINDLESS_RAW_SSBO | VKD3D_TYPED_OFFSET_BUFFER;
     }
     else
         bindless_state->flags = vkd3d_bindless_state_get_bindless_flags(device);
