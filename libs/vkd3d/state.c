@@ -7434,11 +7434,18 @@ static HRESULT vkd3d_bindless_state_add_binding(struct vkd3d_bindless_state *bin
     vk_binding = &vk_binding_info[set_info->binding_index];
     vk_binding->binding = set_info->binding_index;
     vk_binding->descriptorType = set_info->vk_descriptor_type;
-    vk_binding->descriptorCount = d3d12_max_descriptor_count_from_heap_type(device, set_info->heap_type);
+    vk_binding->descriptorCount = bindless_state->flags & VKD3D_BINDLESS_BOUNDED
+            ? VKD3D_BOUNDED_DESCRIPTOR_COUNT
+            : d3d12_max_descriptor_count_from_heap_type(device, set_info->heap_type);
     vk_binding->stageFlags = VK_SHADER_STAGE_ALL;
     vk_binding->pImmutableSamplers = NULL;
 
-    if (d3d12_device_uses_descriptor_buffers(device))
+    if (bindless_state->flags & VKD3D_BINDLESS_BOUNDED)
+    {
+        vk_binding_flags[set_info->binding_index] = 0;
+        vk_set_layout_info.flags = 0;
+    }
+    else if (d3d12_device_uses_descriptor_buffers(device))
     {
         /* All update-after-bind features are implied when using descriptor buffers. */
         vk_binding_flags[set_info->binding_index] = VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
@@ -7459,7 +7466,8 @@ static HRESULT vkd3d_bindless_state_add_binding(struct vkd3d_bindless_state *bin
     vk_binding_flags_info.pBindingFlags = vk_binding_flags;
 
     vk_set_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    vk_set_layout_info.pNext = &vk_binding_flags_info;
+    vk_set_layout_info.pNext = bindless_state->flags & VKD3D_BINDLESS_BOUNDED
+            ? NULL : &vk_binding_flags_info;
     vk_set_layout_info.bindingCount = set_info->binding_index + 1;
     vk_set_layout_info.pBindings = vk_binding_info;
 
@@ -7517,7 +7525,13 @@ static HRESULT vkd3d_bindless_state_add_binding(struct vkd3d_bindless_state *bin
     {
         vk_binding->descriptorCount = d3d12_max_host_descriptor_count_from_heap_type(device, set_info->heap_type);
 
-        if (device->bindless_state.flags & VKD3D_BINDLESS_MUTABLE_TYPE)
+        if (bindless_state->flags & VKD3D_BINDLESS_BOUNDED)
+        {
+            vk_binding_flags[set_info->binding_index] = 0;
+            vk_set_layout_info.flags = 0;
+            vk_set_layout_info.pNext = NULL;
+        }
+        else if (device->bindless_state.flags & VKD3D_BINDLESS_MUTABLE_TYPE)
         {
             /* If we have mutable descriptor extension, we will allocate these descriptors with
              * HOST_BIT and not UPDATE_AFTER_BIND, since that is enough to get threading guarantees. */
@@ -8143,9 +8157,18 @@ static HRESULT vkd3d_bindless_state_init_legacy(struct vkd3d_bindless_state *bin
     uint32_t extra_bindings = 0;
     HRESULT hr = E_FAIL;
 
-    bindless_state->flags = vkd3d_bindless_state_get_bindless_flags(device);
+    if (bindless_state->flags & VKD3D_BINDLESS_BOUNDED)
+    {
+        bindless_state->flags |= VKD3D_BINDLESS_CBV_AS_SSBO |
+                VKD3D_BINDLESS_RAW_SSBO | VKD3D_TYPED_OFFSET_BUFFER |
+                VKD3D_RAW_VA_ROOT_DESCRIPTOR_SRV_UAV |
+                VKD3D_RAW_VA_ROOT_DESCRIPTOR_CBV;
+    }
+    else
+        bindless_state->flags = vkd3d_bindless_state_get_bindless_flags(device);
 
-    if (!d3d12_device_uses_descriptor_buffers(device))
+    if (!(bindless_state->flags & VKD3D_BINDLESS_BOUNDED) &&
+            !d3d12_device_uses_descriptor_buffers(device))
     {
         /* UBO is optional. We can fall back to SSBO if required. */
         if (device_info->vulkan_1_2_properties.maxPerStageDescriptorUpdateAfterBindSampledImages < VKD3D_MIN_VIEW_DESCRIPTOR_COUNT ||
@@ -8293,13 +8316,13 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
     /* Basic sanity check. These are technically orthogonal to descriptor heap. */
 
     if (!device_info->vulkan_1_2_features.descriptorIndexing ||
-            /* Some extra features not covered by descriptorIndexing meta-feature. */
             !device_info->vulkan_1_2_features.shaderStorageTexelBufferArrayNonUniformIndexing ||
             !device_info->vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing ||
             !device_info->vulkan_1_2_features.descriptorBindingVariableDescriptorCount)
     {
-        ERR("Insufficient descriptor indexing support.\n");
-        return E_NOTIMPL;
+        INFO("Using bounded fixed-size legacy descriptor arrays.\n");
+        bindless_state->flags = VKD3D_BINDLESS_BOUNDED;
+        return vkd3d_bindless_state_init_legacy(bindless_state, device);
     }
 
     if (SUCCEEDED(vkd3d_bindless_state_init_heap(bindless_state, device)))
