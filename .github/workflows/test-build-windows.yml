@@ -12,65 +12,43 @@ jobs:
       with:
         submodules: recursive
 
+    - name: Checkout CI tools
+      uses: actions/checkout@v7
+      with:
+        repository: HansKristian-Work/vkd3d-proton-ci
+        path: .ci-tools
+
     - name: Setup widl and glslangValidator
       shell: pwsh
       run: |
         choco install strawberryperl -y
 
-        $downloadUri = "https://raw.githubusercontent.com/HansKristian-Work/vkd3d-proton-ci/main/glslangValidator.exe"
+        $source = Join-Path $env:GITHUB_WORKSPACE ".ci-tools\glslangValidator.exe"
         $destination = "C:\Strawberry\c\bin\glslangValidator.exe"
-        $temporary = "$destination.download"
-        $downloaded = $false
 
-        # raw.githubusercontent.com can temporarily return 503 when its
-        # Varnish backend is saturated. Retry transient download failures.
-        for ($attempt = 1; $attempt -le 6; $attempt++) {
-          try {
-            if (Test-Path $temporary) {
-              Remove-Item $temporary -Force
-            }
-
-            Invoke-WebRequest -Uri $downloadUri -OutFile $temporary -TimeoutSec 90
-
-            $file = Get-Item $temporary
-            if ($file.Length -lt 100KB) {
-              throw "Downloaded glslangValidator.exe is unexpectedly small ($($file.Length) bytes)."
-            }
-
-            $stream = [System.IO.File]::OpenRead($temporary)
-            try {
-              $header = New-Object byte[] 2
-              if ($stream.Read($header, 0, 2) -ne 2 -or
-                  $header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
-                throw "Downloaded file is not a valid Windows PE executable."
-              }
-            }
-            finally {
-              $stream.Dispose()
-            }
-
-            Move-Item -Path $temporary -Destination $destination -Force
-            $downloaded = $true
-            Write-Host "Downloaded and verified glslangValidator.exe ($($file.Length) bytes)."
-            break
-          }
-          catch {
-            Write-Warning "glslangValidator download attempt $attempt/6 failed: $_"
-            if (Test-Path $temporary) {
-              Remove-Item $temporary -Force
-            }
-            if ($attempt -lt 6) {
-              $delay = [Math]::Min(30, [Math]::Pow(2, $attempt))
-              Write-Host "Retrying in $delay seconds..."
-              Start-Sleep -Seconds $delay
-            }
-          }
+        if (-not (Test-Path $source)) {
+          throw "The checked-out CI tools repository does not contain glslangValidator.exe."
         }
 
-        if (-not $downloaded) {
-          throw "Could not download a valid glslangValidator.exe after 6 attempts."
+        $file = Get-Item $source
+        if ($file.Length -lt 100KB) {
+          throw "glslangValidator.exe is unexpectedly small ($($file.Length) bytes)."
         }
 
+        $stream = [System.IO.File]::OpenRead($source)
+        try {
+          $header = New-Object byte[] 2
+          if ($stream.Read($header, 0, 2) -ne 2 -or
+              $header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+            throw "glslangValidator.exe is not a valid Windows PE executable."
+          }
+        }
+        finally {
+          $stream.Dispose()
+        }
+
+        Copy-Item -Path $source -Destination $destination -Force
+        Write-Host "Installed verified glslangValidator.exe ($($file.Length) bytes)."
         Write-Output "C:\Strawberry\c\bin" | Out-File -FilePath "${Env:GITHUB_PATH}" -Append
 
     - name: Setup Meson
