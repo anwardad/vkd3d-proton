@@ -130,6 +130,7 @@ struct vkd3d_vulkan_info
     bool KHR_push_descriptor;
     bool KHR_dynamic_rendering;
     bool KHR_synchronization2;
+    bool KHR_maintenance4;
     bool EXT_subgroup_size_control;
     bool KHR_ray_tracing_pipeline;
     bool KHR_acceleration_structure;
@@ -5370,6 +5371,7 @@ struct vkd3d_physical_device_info
     VkPhysicalDeviceRobustness2PropertiesEXT robustness2_properties;
     VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT texel_buffer_alignment_properties;
     VkPhysicalDeviceSubgroupSizeControlPropertiesEXT subgroup_size_control_properties;
+    VkPhysicalDeviceMaintenance4PropertiesKHR maintenance4_properties;
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT external_memory_host_properties;
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray_tracing_pipeline_properties;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_structure_properties;
