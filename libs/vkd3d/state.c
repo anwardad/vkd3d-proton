@@ -8352,7 +8352,10 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
             return E_NOTIMPL;
         }
 
-        INFO("Using bounded fixed-size legacy descriptor arrays.\n");
+        if (VKD3D_CONFIG_FLAG_IS_SET(FORCE_BOUNDED_DESCRIPTOR_HEAP))
+            INFO("Forcing bounded fixed-size legacy descriptor arrays for compatibility testing.\n");
+        else
+            INFO("Using bounded fixed-size legacy descriptor arrays.\n");
         bindless_state->flags = VKD3D_BINDLESS_BOUNDED;
 
         /* EXT_device_generated_commands preprocess buffers require real
