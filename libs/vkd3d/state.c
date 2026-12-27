@@ -8313,6 +8313,7 @@ fail:
 HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
         struct d3d12_device *device)
 {
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     const struct vkd3d_physical_device_info *device_info = &device->device_info;
 
     memset(bindless_state, 0, sizeof(*bindless_state));
