@@ -2588,6 +2588,21 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     }
 
     if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
+            (!vulkan_info->EXT_extended_dynamic_state2 ||
+             !physical_device_info->extended_dynamic_state2_features.extendedDynamicState2))
+    {
+        ERR("Vulkan 1.2 device lacks VK_EXT_extended_dynamic_state2 support.\n");
+        return E_INVALIDARG;
+    }
+
+    if (physical_device_info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 &&
+            !physical_device_info->vulkan_1_3_features.extendedDynamicState2)
+    {
+        ERR("Vulkan 1.3 device lacks extendedDynamicState2 feature support.\n");
+        return E_INVALIDARG;
+    }
+
+    if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
             (!vulkan_info->EXT_subgroup_size_control ||
              !physical_device_info->subgroup_size_control_features.subgroupSizeControl))
     {
