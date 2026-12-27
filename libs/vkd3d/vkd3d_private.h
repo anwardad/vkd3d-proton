@@ -176,6 +176,7 @@ struct vkd3d_vulkan_info
     bool EXT_device_generated_commands;
     bool EXT_image_view_min_lod;
     bool EXT_robustness2;
+    bool EXT_texel_buffer_alignment;
     bool EXT_shader_stencil_export;
     bool EXT_transform_feedback;
     bool EXT_vertex_attribute_divisor;
@@ -5366,6 +5367,7 @@ struct vkd3d_physical_device_info
     VkPhysicalDeviceShaderCoreProperties2AMD shader_core_properties2;
     VkPhysicalDeviceShaderSMBuiltinsPropertiesNV shader_sm_builtins_properties;
     VkPhysicalDeviceRobustness2PropertiesEXT robustness2_properties;
+    VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT texel_buffer_alignment_properties;
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT external_memory_host_properties;
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR ray_tracing_pipeline_properties;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_structure_properties;
