@@ -11438,9 +11438,18 @@ HRESULT vkd3d_global_descriptor_buffer_init(struct vkd3d_global_descriptor_buffe
     /* Don't bother with descriptor buffers if we need to keep offset buffer around.
      * Also, ignore descriptor buffers if implementation does not support non-uniform UBO indexing.
      * We want to keep the descriptor buffer path as lean as possible. */
+    /* The bounded legacy path uses fixed descriptor sets and software
+     * managed D3D12 VAs. Descriptor buffers require Vulkan BDA, so do not
+     * initialize the global descriptor-buffer fallback when any condition
+     * below would select bounded descriptor mode. Keep this predicate in
+     * sync with vkd3d_bindless_state_init(). */
     if (!device->device_info.descriptor_buffer_features.descriptorBuffer ||
             !device->device_info.descriptor_buffer_features.descriptorBufferPushDescriptors ||
             !device->device_info.vulkan_1_2_features.shaderUniformBufferArrayNonUniformIndexing ||
+            !device->device_info.vulkan_1_2_features.descriptorIndexing ||
+            !device->device_info.vulkan_1_2_features.shaderStorageTexelBufferArrayNonUniformIndexing ||
+            !device->device_info.vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing ||
+            !device->device_info.vulkan_1_2_features.descriptorBindingVariableDescriptorCount ||
             requires_offset_buffer)
         return S_OK;
 
