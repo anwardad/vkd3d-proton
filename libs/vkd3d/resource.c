@@ -9629,27 +9629,44 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_pool(struct d3d12_descrip
     for (i = 0; i < device->bindless_state.legacy.set_count; i++)
     {
         const struct vkd3d_bindless_set_info *set_info = &device->bindless_state.legacy.set_info[i];
+        VkDescriptorPoolSize *vk_pool_size = NULL;
+        unsigned int j;
 
-        if (set_info->heap_type == descriptor_heap->desc.Type)
+        if (set_info->heap_type != descriptor_heap->desc.Type)
+            continue;
+
+        /* Vulkan requires each descriptor type to occur only once in
+         * VkDescriptorPoolCreateInfo::pPoolSizes. Bounded mode can map
+         * CBVs and raw/typed buffers to STORAGE_BUFFER, so several logical
+         * bindings may share the same Vulkan descriptor type. Aggregate
+         * their requirements instead of emitting duplicate pool entries. */
+        for (j = 0; j < pool_count; j++)
         {
-            VkDescriptorPoolSize *vk_pool_size = &vk_pool_sizes[pool_count++];
-            vk_pool_size->type = set_info->vk_descriptor_type;
-            if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
+            if (vk_pool_sizes[j].type == set_info->vk_descriptor_type)
             {
-                vk_pool_size->descriptorCount = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+                vk_pool_size = &vk_pool_sizes[j];
+                break;
             }
-            else
-                vk_pool_size->descriptorCount = descriptor_heap->desc.NumDescriptors;
-
-            if (vkd3d_descriptor_debug_active_descriptor_qa_checks() &&
-                    descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
-            {
-                vk_pool_size->descriptorCount += VKD3D_DESCRIPTOR_DEBUG_NUM_PAD_DESCRIPTORS;
-            }
-
-            if (set_info->vk_descriptor_type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                ssbo_pool = vk_pool_size;
         }
+
+        if (!vk_pool_size)
+        {
+            vk_pool_size = &vk_pool_sizes[pool_count++];
+            vk_pool_size->type = set_info->vk_descriptor_type;
+            vk_pool_size->descriptorCount = 0;
+        }
+
+        if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
+            vk_pool_size->descriptorCount += VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+        else
+            vk_pool_size->descriptorCount += descriptor_heap->desc.NumDescriptors;
+
+        if (vkd3d_descriptor_debug_active_descriptor_qa_checks() &&
+                descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+            vk_pool_size->descriptorCount += VKD3D_DESCRIPTOR_DEBUG_NUM_PAD_DESCRIPTORS;
+
+        if (set_info->vk_descriptor_type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+            ssbo_pool = vk_pool_size;
 
         ssbo_count += vkd3d_popcount(set_info->flags & VKD3D_BINDLESS_SET_EXTRA_MASK);
     }
