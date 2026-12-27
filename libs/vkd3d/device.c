@@ -69,6 +69,7 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
     VK_EXTENSION(KHR_PUSH_DESCRIPTOR, KHR_push_descriptor),
     VK_EXTENSION(KHR_DYNAMIC_RENDERING, KHR_dynamic_rendering),
     VK_EXTENSION(KHR_SYNCHRONIZATION_2, KHR_synchronization2),
+    VK_EXTENSION(EXT_SUBGROUP_SIZE_CONTROL, EXT_subgroup_size_control),
     VK_EXTENSION(KHR_PIPELINE_LIBRARY, KHR_pipeline_library),
     VK_EXTENSION_DISABLE_COND(KHR_RAY_TRACING_PIPELINE, KHR_ray_tracing_pipeline, VKD3D_CONFIG_FLAG_STATIC(NO_DXR)),
     VK_EXTENSION_DISABLE_COND(KHR_ACCELERATION_STRUCTURE, KHR_acceleration_structure, VKD3D_CONFIG_FLAG_STATIC(NO_DXR)),
@@ -1093,14 +1094,34 @@ static bool d3d12_device_determine_additional_shading_rates_supported(struct d3d
     return additional_shading_rates_supported == ARRAY_SIZE(additional_shading_rates);
 }
 
+static uint32_t d3d12_device_get_min_subgroup_size(const struct d3d12_device *device)
+{
+    if (device->device_info.properties2.properties.apiVersion >= VK_API_VERSION_1_3)
+        return device->device_info.vulkan_1_3_properties.minSubgroupSize;
+    return device->device_info.subgroup_size_control_properties.minSubgroupSize;
+}
+
+static uint32_t d3d12_device_get_max_subgroup_size(const struct d3d12_device *device)
+{
+    if (device->device_info.properties2.properties.apiVersion >= VK_API_VERSION_1_3)
+        return device->device_info.vulkan_1_3_properties.maxSubgroupSize;
+    return device->device_info.subgroup_size_control_properties.maxSubgroupSize;
+}
+
+static VkShaderStageFlags d3d12_device_get_required_subgroup_size_stages(const struct d3d12_device *device)
+{
+    if (device->device_info.properties2.properties.apiVersion >= VK_API_VERSION_1_3)
+        return device->device_info.vulkan_1_3_properties.requiredSubgroupSizeStages;
+    return device->device_info.subgroup_size_control_properties.requiredSubgroupSizeStages;
+}
+
 bool d3d12_device_supports_required_subgroup_size_for_stage(
         struct d3d12_device *device, VkShaderStageFlagBits stage)
 {
-    if (device->device_info.vulkan_1_3_properties.minSubgroupSize ==
-            device->device_info.vulkan_1_3_properties.maxSubgroupSize)
+    if (d3d12_device_get_min_subgroup_size(device) == d3d12_device_get_max_subgroup_size(device))
         return true;
 
-    return (device->device_info.vulkan_1_3_properties.requiredSubgroupSizeStages & stage) != 0;
+    return (d3d12_device_get_required_subgroup_size_stages(device) & stage) != 0;
 }
 
 static void vkd3d_physical_device_info_init_maint9(struct vkd3d_physical_device_info *info, struct d3d12_device *device)
@@ -1284,6 +1305,14 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
     {
         info->texel_buffer_alignment_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES_EXT;
         vk_prepend_struct(&info->properties2, &info->texel_buffer_alignment_properties);
+    }
+
+    if (physical_device_properties.apiVersion < VK_API_VERSION_1_3 && vulkan_info->EXT_subgroup_size_control)
+    {
+        info->subgroup_size_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT;
+        vk_prepend_struct(&info->features2, &info->subgroup_size_control_features);
+        info->subgroup_size_control_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES_EXT;
+        vk_prepend_struct(&info->properties2, &info->subgroup_size_control_properties);
     }
 
     if (vulkan_info->EXT_conditional_rendering)
@@ -2526,6 +2555,14 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
              !physical_device_info->synchronization2_features.synchronization2))
     {
         ERR("Vulkan 1.2 device lacks VK_KHR_dynamic_rendering or VK_KHR_synchronization2 feature support.\n");
+        return E_INVALIDARG;
+    }
+
+    if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
+            (!vulkan_info->EXT_subgroup_size_control ||
+             !physical_device_info->subgroup_size_control_features.subgroupSizeControl))
+    {
+        ERR("Vulkan 1.2 device lacks VK_EXT_subgroup_size_control support.\n");
         return E_INVALIDARG;
     }
 
@@ -9405,8 +9442,8 @@ static void d3d12_device_caps_init_feature_options1(struct d3d12_device *device)
     D3D12_FEATURE_DATA_D3D12_OPTIONS1 *options1 = &device->d3d12_caps.options1;
 
     options1->WaveOps = device->d3d12_caps.max_shader_model >= D3D_SHADER_MODEL_6_0;
-    options1->WaveLaneCountMin = device->device_info.vulkan_1_3_properties.minSubgroupSize;
-    options1->WaveLaneCountMax = device->device_info.vulkan_1_3_properties.maxSubgroupSize;
+    options1->WaveLaneCountMin = d3d12_device_get_min_subgroup_size(device);
+    options1->WaveLaneCountMax = d3d12_device_get_max_subgroup_size(device);
 
     if (VKD3D_CONFIG_FLAG_IS_SET(DEBUG_WAVE64_SIMULATION))
     {
@@ -9716,9 +9753,11 @@ bool d3d12_device_supports_workgraphs(const struct d3d12_device *device)
             d3d12_device_use_descriptor_heap(device) &&
             device->device_info.shader_maximal_reconvergence_features.shaderMaximalReconvergence &&
             device->device_info.vulkan_1_2_features.vulkanMemoryModel &&
-            device->device_info.vulkan_1_3_features.subgroupSizeControl &&
-            (device->device_info.vulkan_1_3_properties.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
-            device->device_info.vulkan_1_3_properties.minSubgroupSize <= 32;
+            (device->device_info.properties2.properties.apiVersion >= VK_API_VERSION_1_3 ?
+             device->device_info.vulkan_1_3_features.subgroupSizeControl :
+             device->device_info.subgroup_size_control_features.subgroupSizeControl) &&
+            (d3d12_device_get_required_subgroup_size_stages(device) & VK_SHADER_STAGE_COMPUTE_BIT) &&
+            d3d12_device_get_min_subgroup_size(device) <= 32;
 }
 
 static void d3d12_device_caps_init_feature_options21(struct d3d12_device *device)
