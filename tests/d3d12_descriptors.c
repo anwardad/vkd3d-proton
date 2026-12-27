@@ -84,7 +84,7 @@ void test_create_descriptor_heap(void)
         {
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            heap_desc.NumDescriptors = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+            heap_desc.NumDescriptors = 256;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -92,7 +92,7 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
-            heap_desc.NumDescriptors = VKD3D_BOUNDED_DESCRIPTOR_COUNT + 1;
+            heap_desc.NumDescriptors = 257;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
