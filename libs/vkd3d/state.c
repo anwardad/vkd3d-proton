@@ -8320,8 +8320,28 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
             !device_info->vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing ||
             !device_info->vulkan_1_2_features.descriptorBindingVariableDescriptorCount)
     {
+        VkSamplerCreateInfo sampler_info;
+
         INFO("Using bounded fixed-size legacy descriptor arrays.\n");
         bindless_state->flags = VKD3D_BINDLESS_BOUNDED;
+
+        memset(&sampler_info, 0, sizeof(sampler_info));
+        sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sampler_info.magFilter = VK_FILTER_NEAREST;
+        sampler_info.minFilter = VK_FILTER_NEAREST;
+        sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler_info.maxAnisotropy = 1.0f;
+        sampler_info.compareOp = VK_COMPARE_OP_NEVER;
+        sampler_info.minLod = 0.0f;
+        sampler_info.maxLod = VK_LOD_CLAMP_NONE;
+        sampler_info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+        if (VK_CALL(vkCreateSampler(device->vk_device, &sampler_info, NULL,
+                &bindless_state->bounded_fallback_sampler)) < 0)
+            return E_FAIL;
+
         return vkd3d_bindless_state_init_legacy(bindless_state, device);
     }
 
@@ -8341,6 +8361,9 @@ void vkd3d_bindless_state_cleanup(struct vkd3d_bindless_state *bindless_state,
         VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, bindless_state->legacy.set_info[i].vk_set_layout, NULL));
         VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, bindless_state->legacy.set_info[i].vk_host_set_layout, NULL));
     }
+
+    if (bindless_state->bounded_fallback_sampler)
+        VK_CALL(vkDestroySampler(device->vk_device, bindless_state->bounded_fallback_sampler, NULL));
 }
 
 static inline uint32_t vkd3d_bindless_state_get_extra_binding_index(uint32_t extra_flag, uint32_t set_flags)
