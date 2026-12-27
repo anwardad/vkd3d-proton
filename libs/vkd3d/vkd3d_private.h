@@ -4601,6 +4601,7 @@ struct vkd3d_bindless_set_info
 struct vkd3d_bindless_state
 {
     uint32_t flags; /* vkd3d_bindless_flags */
+    VkSampler bounded_fallback_sampler;
 
     /* Shared between heap and legacy. */
     size_t cbv_srv_uav_size;
