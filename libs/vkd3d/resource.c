@@ -10977,7 +10977,10 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
             }
         }
 
-        object->va = vkd3d_get_buffer_device_address(device, object->vk_buffer);
+        /* Query-result buffers are copied by Vulkan query commands. They do
+         * not need a shader-visible device address in bounded legacy mode. */
+        object->va = (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ?
+                0 : vkd3d_get_buffer_device_address(device, object->vk_buffer);
 
         /* Explicit initialization is not required for these since
          * we can expect the buffer to be zero-initialized. */
