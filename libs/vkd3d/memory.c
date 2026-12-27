@@ -2434,7 +2434,12 @@ HRESULT vkd3d_allocate_internal_buffer_memory(struct d3d12_device *device, VkBuf
 
     flags_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
     flags_info.pNext = NULL;
-    flags_info.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT | allocate_flags;
+    /* Internal buffers normally participate in shader-side VA addressing.
+     * The bounded legacy path resolves application VAs on the host and must
+     * not request Vulkan BDA, which is unavailable on older devices. */
+    flags_info.flags = allocate_flags;
+    if (!(device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
+        flags_info.flags |= VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
 
     VK_CALL(vkGetBufferMemoryRequirements(device->vk_device, vk_buffer, &memory_requirements));
 
