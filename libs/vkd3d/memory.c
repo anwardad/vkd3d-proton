@@ -1252,15 +1252,38 @@ static HRESULT vkd3d_import_host_memory(struct d3d12_device *device, void *host_
     return hr;
 }
 
+static pthread_mutex_t vkd3d_software_va_mutex = PTHREAD_MUTEX_INITIALIZER;
+static VkDeviceAddress vkd3d_software_va_next = 0x100000000ull;
+
 static HRESULT vkd3d_allocation_assign_gpu_address(struct vkd3d_memory_allocation *allocation,
         struct d3d12_device *device, struct vkd3d_memory_allocator *allocator)
 {
-    allocation->resource.va = vkd3d_get_buffer_device_address(device, allocation->resource.vk_buffer);
-
-    if (!allocation->resource.va)
+    if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
     {
-        ERR("Failed to get GPU address for allocation.\n");
-        return E_OUTOFMEMORY;
+        VkDeviceAddress size = (allocation->resource.size + 0xffffu) & ~(VkDeviceAddress)0xffffu;
+
+        /* Bounded legacy shaders resolve D3D12 GPU virtual addresses through the
+         * host-side VA map. They do not embed Vulkan device addresses in SPIR-V. */
+        pthread_mutex_lock(&vkd3d_software_va_mutex);
+        allocation->resource.va = (vkd3d_software_va_next + 0xffffu) & ~(VkDeviceAddress)0xffffu;
+        if (!size || allocation->resource.va > UINT64_MAX - size)
+        {
+            pthread_mutex_unlock(&vkd3d_software_va_mutex);
+            ERR("Software GPU VA space exhausted.\\n");
+            return E_OUTOFMEMORY;
+        }
+        vkd3d_software_va_next = allocation->resource.va + size;
+        pthread_mutex_unlock(&vkd3d_software_va_mutex);
+    }
+    else
+    {
+        allocation->resource.va = vkd3d_get_buffer_device_address(device, allocation->resource.vk_buffer);
+
+        if (!allocation->resource.va)
+        {
+            ERR("Failed to get GPU address for allocation.\\n");
+            return E_OUTOFMEMORY;
+        }
     }
 
     /* Internal scratch buffers are not visible to application so we never have to map it back to VkBuffer. */
@@ -1483,10 +1506,9 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
         }
         else
         {
-            request_bda = true;
-            /* If requested, create a buffer covering the entire allocation
-             * and derive the exact memory requirements from that. Any buffer
-             * resources are just going to use this buffer with an offset. */
+            request_bda = !(device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED);
+            /* Bounded legacy mode uses software-managed D3D12 VAs and therefore
+             * must not request Vulkan device-address allocation flags. */
             if (FAILED(hr = vkd3d_create_global_buffer(device, padded_memory_requirement_size,
                     &info->heap_properties, info->heap_flags, &allocation->resource.vk_buffer)))
                 return hr;
