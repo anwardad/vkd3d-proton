@@ -1492,6 +1492,16 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
 
         if (info->explicit_global_buffer_usage)
         {
+            /* Explicit BDA buffers are not compatible with software-managed
+             * addresses. Reject them instead of accidentally requesting
+             * VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT on a bounded device. */
+            if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+                    (info->explicit_global_buffer_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
+            {
+                FIXME("Explicit buffer device addresses are not supported in bounded descriptor mode.\n");
+                return E_NOTIMPL;
+            }
+
             /* If we only need specific buffer usages (used purely to clear memory for example),
              * we can relax buffer usage and help tools. If we only use TRANSFER usage, it's trivial
              * to prove if a VkBuffer has ever been used. With BDA and bindless, not so much ... */
