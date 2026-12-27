@@ -168,7 +168,8 @@ static inline VkDeviceSize adjust_sparse_buffer_size(VkDeviceSize size)
 
 VkBufferUsageFlags2 vkd3d_device_get_buffer_usage(struct d3d12_device *device, const D3D12_HEAP_PROPERTIES *heap_properties)
 {
-    VkBufferUsageFlags2 usage = VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT
+    VkBufferUsageFlags2 usage = (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED
+            ? 0 : VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT)
             | VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT
             | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
             | VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT
