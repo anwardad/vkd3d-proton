@@ -9630,11 +9630,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_pool(struct d3d12_descrip
             vk_pool_size->type = set_info->vk_descriptor_type;
             if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
             {
-                vk_pool_size->descriptorCount =
-                        descriptor_heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
-                        ? VKD3D_BOUNDED_DESCRIPTOR_COUNT
-                        : d3d12_max_host_descriptor_count_from_heap_type((struct d3d12_device *)device,
-                                descriptor_heap->desc.Type);
+                vk_pool_size->descriptorCount = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
             }
             else
                 vk_pool_size->descriptorCount = descriptor_heap->desc.NumDescriptors;
@@ -10383,10 +10379,9 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
         max_descriptor_count = d3d12_device_get_max_descriptor_heap_size(device, desc->Type);
 
         if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
-                (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
                 desc->NumDescriptors >= VKD3D_BOUNDED_DESCRIPTOR_COUNT)
         {
-            WARN("Bounded descriptor mode reserves slot %u as a null descriptor; shader-visible heaps are limited to %u entries.\\n",
+            WARN("Bounded descriptor mode reserves slot %u as a null descriptor; heaps are limited to %u entries.\\n",
                     VKD3D_BOUNDED_DESCRIPTOR_COUNT - 1, VKD3D_BOUNDED_DESCRIPTOR_COUNT - 1);
             return E_INVALIDARG;
         }
