@@ -1570,18 +1570,26 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
             flags_info.flags |= VK_MEMORY_ALLOCATE_ZERO_INITIALIZE_BIT_EXT;
     }
 
-    if (allocation->resource.vk_buffer && request_bda)
+    if (allocation->resource.vk_buffer &&
+            (request_bda || (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)))
     {
+        /* Both real BDA allocations and bounded-mode software VAs must be
+         * registered in the D3D12 VA map. Only real BDA allocations request
+         * Vulkan's device-address allocation flag. */
         allocation->flags |= VKD3D_ALLOCATION_FLAG_GPU_ADDRESS;
-        flags_info.flags |= VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
 
-        if (device->device_info.buffer_device_address_allocation_alignment_features.bufferDeviceAddressAllocationAlignment)
+        if (request_bda)
         {
-            alignment_info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_ALIGNMENT_ALLOCATE_INFO_VALVE;
-            alignment_info.pNext = NULL;
-            /* There is no evidence in the wild of drivers returning more than 64k alignment. */
-            alignment_info.alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-            vk_prepend_struct(&flags_info, &alignment_info);
+            flags_info.flags |= VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+
+            if (device->device_info.buffer_device_address_allocation_alignment_features.bufferDeviceAddressAllocationAlignment)
+            {
+                alignment_info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_ALIGNMENT_ALLOCATE_INFO_VALVE;
+                alignment_info.pNext = NULL;
+                /* There is no evidence in the wild of drivers returning more than 64k alignment. */
+                alignment_info.alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+                vk_prepend_struct(&flags_info, &alignment_info);
+            }
         }
     }
 
@@ -1710,7 +1718,7 @@ static HRESULT vkd3d_memory_allocation_init(struct vkd3d_memory_allocation *allo
             if (FAILED(hr = vkd3d_allocation_assign_gpu_address(allocation, device, allocator)))
             {
                 vkd3d_memory_allocation_free(allocation, device, allocator);
-                return hresult_from_vk_result(vr);
+                return hr;
             }
 
             if (padded_bda)
