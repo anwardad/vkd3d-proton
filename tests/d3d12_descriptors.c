@@ -100,6 +100,56 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
+            /* Exercise a real descriptor write and copy at the final shader-visible
+             * slot. Heap creation alone does not prove that the Vulkan descriptor
+             * array and its host-side metadata both cover index 255. */
+            {
+                ID3D12DescriptorHeap *cpu_heap;
+                D3D12_CPU_DESCRIPTOR_HANDLE src_handle, dst_handle;
+                D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
+                UINT descriptor_size;
+
+                heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+                heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+                heap_desc.NumDescriptors = 1;
+                cpu_heap = NULL;
+                hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                        &IID_ID3D12DescriptorHeap, (void **)&cpu_heap);
+                ok(hr == S_OK, "Failed to create bounded source heap, hr %#x.\\n", (int)hr);
+
+                heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+                heap_desc.NumDescriptors = 256;
+                heap = NULL;
+                hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                        &IID_ID3D12DescriptorHeap, (void **)&heap);
+                ok(hr == S_OK, "Failed to recreate maximum bounded heap, hr %#x.\\n", (int)hr);
+
+                if (SUCCEEDED(hr) && cpu_heap)
+                {
+                    memset(&srv_desc, 0, sizeof(srv_desc));
+                    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                    srv_desc.Format = DXGI_FORMAT_R32_FLOAT;
+                    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                    srv_desc.Buffer.NumElements = 1;
+
+                    src_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_heap);
+                    ID3D12Device_CreateShaderResourceView(device, NULL, &srv_desc, src_handle);
+
+                    descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
+                            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
+                    dst_handle.ptr += (SIZE_T)descriptor_size * 255;
+
+                    ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
+                            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    ID3D12DescriptorHeap_Release(heap);
+                    heap = NULL;
+                }
+
+                if (cpu_heap)
+                    ID3D12DescriptorHeap_Release(cpu_heap);
+            }
+
             heap_desc.NumDescriptors = 16;
         }
     }
