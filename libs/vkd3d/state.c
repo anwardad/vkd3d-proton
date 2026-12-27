@@ -8341,9 +8341,10 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
         /* The bounded DXIL path lowers divergent SSBO descriptor selection
          * through SPIR-V VariablePointersStorageBuffer. Do not advertise the
          * path on devices which cannot legally execute that capability. */
-        if (!device_info->vulkan_1_1_features.variablePointersStorageBuffer)
+        if (!device_info->vulkan_1_1_features.variablePointersStorageBuffer ||
+                !device_info->vulkan_1_1_features.variablePointers)
         {
-            ERR("Bounded descriptor mode requires variablePointersStorageBuffer.\n");
+            ERR("Bounded descriptor mode requires Vulkan 1.1 variable pointer features.\n");
             return E_NOTIMPL;
         }
 
