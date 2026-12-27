@@ -118,6 +118,7 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
     VK_EXTENSION(EXT_DEVICE_GENERATED_COMMANDS, EXT_device_generated_commands),
     VK_EXTENSION(EXT_IMAGE_VIEW_MIN_LOD, EXT_image_view_min_lod),
     VK_EXTENSION(EXT_ROBUSTNESS_2, EXT_robustness2),
+    VK_EXTENSION(EXT_TEXEL_BUFFER_ALIGNMENT, EXT_texel_buffer_alignment),
     VK_EXTENSION(EXT_SHADER_STENCIL_EXPORT, EXT_shader_stencil_export),
     VK_EXTENSION(EXT_TRANSFORM_FEEDBACK, EXT_transform_feedback),
     VK_EXTENSION(EXT_VERTEX_ATTRIBUTE_DIVISOR, EXT_vertex_attribute_divisor),
@@ -1279,6 +1280,12 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
     if (vulkan_info->KHR_calibrated_timestamps)
         info->time_domains = vkd3d_physical_device_get_time_domains(device);
 
+    if (vulkan_info->EXT_texel_buffer_alignment)
+    {
+        info->texel_buffer_alignment_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES_EXT;
+        vk_prepend_struct(&info->properties2, &info->texel_buffer_alignment_properties);
+    }
+
     if (vulkan_info->EXT_conditional_rendering)
     {
         info->conditional_rendering_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT;
@@ -2154,13 +2161,21 @@ static void vkd3d_trace_physical_device_limits(const struct vkd3d_physical_devic
 
     TRACE("  VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT:\n");
     TRACE("    storageTexelBufferOffsetAlignmentBytes: %#"PRIx64".\n",
-            info->vulkan_1_3_properties.storageTexelBufferOffsetAlignmentBytes);
+            info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 ?
+            info->vulkan_1_3_properties.storageTexelBufferOffsetAlignmentBytes :
+            info->texel_buffer_alignment_properties.storageTexelBufferOffsetAlignmentBytes);
     TRACE("    storageTexelBufferOffsetSingleTexelAlignment: %#x.\n",
-            info->vulkan_1_3_properties.storageTexelBufferOffsetSingleTexelAlignment);
+            info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 ?
+            info->vulkan_1_3_properties.storageTexelBufferOffsetSingleTexelAlignment :
+            info->texel_buffer_alignment_properties.storageTexelBufferOffsetSingleTexelAlignment);
     TRACE("    uniformTexelBufferOffsetAlignmentBytes: %#"PRIx64".\n",
-            info->vulkan_1_3_properties.uniformTexelBufferOffsetAlignmentBytes);
+            info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 ?
+            info->vulkan_1_3_properties.uniformTexelBufferOffsetAlignmentBytes :
+            info->texel_buffer_alignment_properties.uniformTexelBufferOffsetAlignmentBytes);
     TRACE("    uniformTexelBufferOffsetSingleTexelAlignment: %#x.\n",
-            info->vulkan_1_3_properties.uniformTexelBufferOffsetSingleTexelAlignment);
+            info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 ?
+            info->vulkan_1_3_properties.uniformTexelBufferOffsetSingleTexelAlignment :
+            info->texel_buffer_alignment_properties.uniformTexelBufferOffsetSingleTexelAlignment);
 
     TRACE("  VkPhysicalDeviceTransformFeedbackPropertiesEXT:\n");
     TRACE("    maxTransformFeedbackStreams: %u.\n", info->xfb_properties.maxTransformFeedbackStreams);
@@ -2551,14 +2566,30 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
         return E_INVALIDARG;
     }
 
-    single_storage_texel =
-            physical_device_info->vulkan_1_3_properties.storageTexelBufferOffsetSingleTexelAlignment ||
-            physical_device_info->vulkan_1_3_properties.storageTexelBufferOffsetAlignmentBytes == 1;
-
-    /* ANV workaround, uniform texel is not set, but alignment requirement is 1, which is basically the same thing. */
-    single_uniform_texel =
-            physical_device_info->vulkan_1_3_properties.uniformTexelBufferOffsetSingleTexelAlignment ||
-            physical_device_info->vulkan_1_3_properties.uniformTexelBufferOffsetAlignmentBytes == 1;
+    if (physical_device_info->properties2.properties.apiVersion >= VK_API_VERSION_1_3)
+    {
+        single_storage_texel =
+                physical_device_info->vulkan_1_3_properties.storageTexelBufferOffsetSingleTexelAlignment ||
+                physical_device_info->vulkan_1_3_properties.storageTexelBufferOffsetAlignmentBytes == 1;
+        single_uniform_texel =
+                physical_device_info->vulkan_1_3_properties.uniformTexelBufferOffsetSingleTexelAlignment ||
+                physical_device_info->vulkan_1_3_properties.uniformTexelBufferOffsetAlignmentBytes == 1;
+    }
+    else if (vulkan_info->EXT_texel_buffer_alignment)
+    {
+        single_storage_texel =
+                physical_device_info->texel_buffer_alignment_properties.storageTexelBufferOffsetSingleTexelAlignment ||
+                physical_device_info->texel_buffer_alignment_properties.storageTexelBufferOffsetAlignmentBytes == 1;
+        /* ANV workaround, uniform texel is not set, but alignment requirement is 1. */
+        single_uniform_texel =
+                physical_device_info->texel_buffer_alignment_properties.uniformTexelBufferOffsetSingleTexelAlignment ||
+                physical_device_info->texel_buffer_alignment_properties.uniformTexelBufferOffsetAlignmentBytes == 1;
+    }
+    else
+    {
+        single_storage_texel = false;
+        single_uniform_texel = false;
+    }
 
     if (!single_storage_texel || !single_uniform_texel)
     {
