@@ -74,6 +74,36 @@ void test_create_descriptor_heap(void)
     refcount = ID3D12DescriptorHeap_Release(heap);
     ok(!refcount, "ID3D12DescriptorHeap has %u references left.\n", refcount);
 
+    /* Exercise the fixed-size legacy descriptor heap boundary when the
+     * diagnostic override is enabled. This catches accidental loss of the
+     * final slot and accidental acceptance of a heap larger than the shader
+     * array can represent. */
+    {
+        const char *config = getenv("VKD3D_CONFIG");
+        if (config && strstr(config, "force_bounded_descriptor_heap"))
+        {
+            heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+            heap_desc.NumDescriptors = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+            heap = NULL;
+            hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                    &IID_ID3D12DescriptorHeap, (void **)&heap);
+            ok(hr == S_OK, "Failed to create maximum bounded descriptor heap, hr %#x.\\n", (int)hr);
+            if (SUCCEEDED(hr))
+                ID3D12DescriptorHeap_Release(heap);
+
+            heap_desc.NumDescriptors = VKD3D_BOUNDED_DESCRIPTOR_COUNT + 1;
+            heap = NULL;
+            hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                    &IID_ID3D12DescriptorHeap, (void **)&heap);
+            ok(hr == E_INVALIDARG, "Expected oversized bounded descriptor heap to fail, hr %#x.\\n", (int)hr);
+            if (SUCCEEDED(hr))
+                ID3D12DescriptorHeap_Release(heap);
+
+            heap_desc.NumDescriptors = 16;
+        }
+    }
+
     heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc, &IID_ID3D12DescriptorHeap, (void **)&heap);
