@@ -8330,6 +8330,11 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
         INFO("Using bounded fixed-size legacy descriptor arrays.\n");
         bindless_state->flags = VKD3D_BINDLESS_BOUNDED;
 
+        /* EXT_device_generated_commands preprocess buffers require real
+         * Vulkan device addresses. Do not expose DGC through the bounded
+         * path, which deliberately uses software-managed D3D12 VAs. */
+        device->device_info.device_generated_commands_features.deviceGeneratedCommands = VK_FALSE;
+
         memset(&sampler_info, 0, sizeof(sampler_info));
         sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
         sampler_info.magFilter = VK_FILTER_NEAREST;
