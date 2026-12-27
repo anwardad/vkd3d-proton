@@ -2282,6 +2282,8 @@ unsigned int d3d12_root_signature_get_shader_interface_flags(const struct d3d12_
 
     if (root_signature->device->bindless_state.flags & VKD3D_BINDLESS_CBV_AS_SSBO)
         flags |= VKD3D_SHADER_INTERFACE_BINDLESS_CBV_AS_STORAGE_BUFFER;
+    if (root_signature->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
+        flags |= VKD3D_SHADER_INTERFACE_BOUNDED_DESCRIPTOR_HEAP;
     if (d3d12_device_use_embedded_mutable_descriptors(root_signature->device))
         flags |= VKD3D_SHADER_INTERFACE_RAW_VA_ALIAS_DESCRIPTOR_BUFFER;
     if (d3d12_device_use_descriptor_heap(root_signature->device))
