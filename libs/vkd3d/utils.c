@@ -1555,11 +1555,20 @@ HRESULT vkd3d_load_vk_instance_procs(struct vkd3d_vk_instance_procs *procs,
 }
 
 #define COPY_PARENT_PFN(name) procs->name = parent_procs->name;
+/* Vulkan 1.3 promoted several KHR commands to core without changing their
+ * ABI. Try the core name first, then the KHR alias so a Vulkan 1.2 device
+ * can use the extension entry point when the extension is enabled. */
 #define LOAD_DEVICE_PFN(name) \
     if (!(procs->name = (void *)procs->vkGetDeviceProcAddr(device, #name))) \
     { \
-        ERR("Could not get device proc addr for '" #name "'.\n"); \
-        return E_FAIL; \
+        char khr_name[sizeof(#name) + 3]; \
+        memcpy(khr_name, #name, sizeof(#name) - 1); \
+        memcpy(khr_name + sizeof(#name) - 1, "KHR", sizeof("KHR")); \
+        if (!(procs->name = (void *)procs->vkGetDeviceProcAddr(device, khr_name))) \
+        { \
+            ERR("Could not get device proc addr for '" #name "' or its KHR alias.\\n"); \
+            return E_FAIL; \
+        } \
     }
 #define LOAD_DEVICE_OPTIONAL_PFN(name) \
     procs->name = (void *)procs->vkGetDeviceProcAddr(device, #name);
