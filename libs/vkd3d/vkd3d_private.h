@@ -63,7 +63,7 @@
 #define VKD3D_MAX_DESCRIPTOR_SETS (VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS + 3u)
 #define VKD3D_MAX_MUTABLE_DESCRIPTOR_TYPES 6u
 #define VKD3D_MAX_DESCRIPTOR_SIZE 256u /* Maximum allowed value in VK_EXT_descriptor_buffer/heap. */
-#define VKD3D_BOUNDED_DESCRIPTOR_COUNT 256u /* Fixed shader-visible descriptor array for legacy Vulkan devices. */
+#define VKD3D_BOUNDED_DESCRIPTOR_COUNT 256u /* Fixed shader-visible descriptor array for legacy Vulkan devices; all slots are usable. */
 
 #define VKD3D_MIN_VIEW_DESCRIPTOR_COUNT D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2
 #define VKD3D_MIN_SAMPLER_DESCRIPTOR_COUNT D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE
