@@ -106,6 +106,7 @@ HRESULT vkd3d_create_buffer_explicit_usage(struct d3d12_device *device,
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkBufferUsageFlags2CreateInfoKHR flags2;
     VkBufferCreateInfo buffer_info;
+    VkDeviceSize max_buffer_size = 0;
     VkResult vr;
 
     memset(&buffer_info, 0, sizeof(buffer_info));
@@ -276,10 +277,15 @@ HRESULT vkd3d_create_buffer(struct d3d12_device *device,
     if (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
         FIXME("Unsupported resource flags %#x.\n", desc->Flags);
 
-    if (desc->Width > device->device_info.vulkan_1_3_properties.maxBufferSize)
+    if (device->device_info.properties2.properties.apiVersion >= VK_API_VERSION_1_3)
+        max_buffer_size = device->device_info.vulkan_1_3_properties.maxBufferSize;
+    else if (device->vk_info.KHR_maintenance4)
+        max_buffer_size = device->device_info.maintenance4_properties.maxBufferSize;
+
+    if (max_buffer_size && desc->Width > max_buffer_size)
     {
         FIXME("Buffer size %"PRIu64" exceeds maxBufferSize of %"PRIu64".\n",
-                desc->Width, device->device_info.vulkan_1_3_properties.maxBufferSize);
+                desc->Width, max_buffer_size);
     }
 
     /* In case we get address binding callbacks, ensure driver knows it's not a sparse bind that happens async. */
