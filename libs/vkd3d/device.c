@@ -1320,6 +1320,8 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
 
     if (physical_device_properties.apiVersion < VK_API_VERSION_1_3 && vulkan_info->KHR_maintenance4)
     {
+        info->maintenance4_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES_KHR;
+        vk_prepend_struct(&info->features2, &info->maintenance4_features);
         info->maintenance4_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES_KHR;
         vk_prepend_struct(&info->properties2, &info->maintenance4_properties);
     }
@@ -2564,6 +2566,20 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     vkd3d_trace_physical_device_limits(physical_device_info);
 
     features = &physical_device_info->features2.features;
+
+    if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
+            (!vulkan_info->KHR_maintenance4 || !physical_device_info->maintenance4_features.maintenance4))
+    {
+        ERR("Vulkan 1.2 device lacks VK_KHR_maintenance4 feature support.\n");
+        return E_INVALIDARG;
+    }
+
+    if (physical_device_info->properties2.properties.apiVersion >= VK_API_VERSION_1_3 &&
+            !physical_device_info->vulkan_1_3_features.maintenance4)
+    {
+        ERR("Vulkan 1.3 device lacks maintenance4 feature support.\n");
+        return E_INVALIDARG;
+    }
 
     if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
             (!vulkan_info->KHR_copy_commands2 || !vulkan_info->KHR_maintenance4))
