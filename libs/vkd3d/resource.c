@@ -9910,6 +9910,7 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
     VkDeviceSize alignment = max(device->device_info.properties2.properties.limits.minStorageBufferOffsetAlignment,
             device->device_info.properties2.properties.limits.nonCoherentAtomSize);
     VkDeviceSize raw_va_buffer_size = 0, offset_buffer_size = 0;
+    VkDeviceSize metadata_descriptor_count = desc->NumDescriptors;
     VKD3D_UNUSED VkDeviceSize descriptor_heap_info_size = 0;
     VkMemoryPropertyFlags property_flags;
     D3D12_RESOURCE_DESC1 buffer_desc;
@@ -9919,18 +9920,27 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
     VkResult vr;
     HRESULT hr;
 
+    /* Bounded shader indices are clamped to the final fixed-array slot.
+     * Keep the auxiliary metadata arrays equally large so an out-of-range
+     * descriptor resolves to zeroed metadata instead of reading past the
+     * SSBO allocation. CPU-only heaps retain their logical size. */
+    if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
+            desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+        metadata_descriptor_count = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+
     /* Embedded mutable descriptors alias the raw va buffer on top of the regular descriptor buffer. */
     if (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && !d3d12_device_use_embedded_mutable_descriptors(device))
     {
-        raw_va_buffer_size = align(desc->NumDescriptors * sizeof(VkDeviceAddress), alignment);
+        raw_va_buffer_size = align(metadata_descriptor_count * sizeof(VkDeviceAddress), alignment);
         if (vkd3d_descriptor_debug_active_descriptor_qa_checks())
             raw_va_buffer_size += align(VKD3D_DESCRIPTOR_DEBUG_NUM_PAD_DESCRIPTORS * sizeof(VkDeviceAddress), alignment);
 
         if (device->bindless_state.flags & (VKD3D_SSBO_OFFSET_BUFFER | VKD3D_TYPED_OFFSET_BUFFER))
-            offset_buffer_size = align(desc->NumDescriptors * sizeof(struct vkd3d_bound_buffer_range), alignment);
+            offset_buffer_size = align(metadata_descriptor_count * sizeof(struct vkd3d_bound_buffer_range), alignment);
 
         if (vkd3d_descriptor_debug_active_descriptor_qa_checks())
-            descriptor_heap_info_size = align(vkd3d_descriptor_debug_heap_info_size(desc->NumDescriptors), alignment);
+            descriptor_heap_info_size = align(vkd3d_descriptor_debug_heap_info_size(metadata_descriptor_count), alignment);
     }
 
     buffer_size = raw_va_buffer_size + offset_buffer_size;
@@ -9990,6 +10000,29 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
             descriptor_heap_info_size,
             &descriptor_heap->descriptor_heap_info);
 #endif
+
+    if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
+    {
+        /* These auxiliary SSBOs are indexed with the bounded descriptor
+         * index. Initialize unused entries (including the clamped null slot)
+         * to safe zero metadata before the heap becomes visible to shaders. */
+        memset(descriptor_heap->host_memory, 0, buffer_size);
+
+        if (!(device->memory_properties.memoryTypes[descriptor_heap->device_allocation.vk_memory_type].propertyFlags &
+                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+        {
+            VkMappedMemoryRange mapped_range;
+
+            memset(&mapped_range, 0, sizeof(mapped_range));
+            mapped_range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+            mapped_range.memory = descriptor_heap->device_allocation.vk_memory;
+            mapped_range.offset = 0;
+            mapped_range.size = VK_WHOLE_SIZE;
+            VK_CALL(vkFlushMappedMemoryRanges(device->vk_device, 1, &mapped_range));
+        }
+    }
+
     return S_OK;
 }
 
