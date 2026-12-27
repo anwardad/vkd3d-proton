@@ -100,6 +100,27 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
+            /* Sampler heaps use a separate Vulkan descriptor set. Verify that
+             * their bounded capacity has the same 256-entry boundary. */
+            heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+            heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+            heap_desc.NumDescriptors = 256;
+            heap = NULL;
+            hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                    &IID_ID3D12DescriptorHeap, (void **)&heap);
+            ok(hr == S_OK, "Failed to create maximum bounded sampler heap, hr %#x.\\n", (int)hr);
+            if (SUCCEEDED(hr))
+                ID3D12DescriptorHeap_Release(heap);
+
+            heap_desc.NumDescriptors = 257;
+            heap = NULL;
+            hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                    &IID_ID3D12DescriptorHeap, (void **)&heap);
+            ok(hr == E_INVALIDARG, "Expected oversized bounded sampler heap to fail, hr %#x.\\n", (int)hr);
+            if (SUCCEEDED(hr))
+                ID3D12DescriptorHeap_Release(heap);
+
+            heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             /* Exercise a real descriptor write and copy at the final shader-visible
              * slot. Heap creation alone does not prove that the Vulkan descriptor
              * array and its host-side metadata both cover index 255. */
