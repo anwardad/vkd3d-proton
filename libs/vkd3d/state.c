@@ -8334,7 +8334,8 @@ HRESULT vkd3d_bindless_state_init(struct vkd3d_bindless_state *bindless_state,
 
     /* Basic sanity check. These are technically orthogonal to descriptor heap. */
 
-    if (!device_info->vulkan_1_2_features.descriptorIndexing ||
+    if (VKD3D_CONFIG_FLAG_IS_SET(FORCE_BOUNDED_DESCRIPTOR_HEAP) ||
+            !device_info->vulkan_1_2_features.descriptorIndexing ||
             !device_info->vulkan_1_2_features.shaderStorageTexelBufferArrayNonUniformIndexing ||
             !device_info->vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing ||
             !device_info->vulkan_1_2_features.descriptorBindingVariableDescriptorCount)
