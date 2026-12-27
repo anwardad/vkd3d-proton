@@ -2510,7 +2510,7 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
             (!physical_device_info->dynamic_rendering_features.dynamicRendering ||
              !physical_device_info->synchronization2_features.synchronization2))
     {
-        ERR("Vulkan 1.2 device lacks VK_KHR_dynamic_rendering or VK_KHR_synchronization2 feature support.\\n");
+        ERR("Vulkan 1.2 device lacks VK_KHR_dynamic_rendering or VK_KHR_synchronization2 feature support.\n");
         return E_INVALIDARG;
     }
 
