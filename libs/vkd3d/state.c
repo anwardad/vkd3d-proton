@@ -256,7 +256,10 @@ static VkDescriptorType vk_descriptor_type_from_d3d12_root_parameter(struct d3d1
         case D3D12_ROOT_PARAMETER_TYPE_UAV:
             return use_ssbo ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
         case D3D12_ROOT_PARAMETER_TYPE_CBV:
-            return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            /* Bounded legacy mode uses SSBO-backed CBVs as well. This avoids
+             * minUniformBufferOffsetAlignment restrictions on root CBV VAs. */
+            return device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED
+                    ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         default:
             FIXME("Unhandled descriptor root parameter type %#x.\n", type);
             return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
