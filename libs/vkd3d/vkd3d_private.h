@@ -128,6 +128,8 @@ struct vkd3d_vulkan_info
 
     /* KHR device extensions */
     bool KHR_push_descriptor;
+    bool KHR_dynamic_rendering;
+    bool KHR_synchronization2;
     bool KHR_ray_tracing_pipeline;
     bool KHR_acceleration_structure;
     bool KHR_deferred_host_operations;
@@ -5393,6 +5395,8 @@ struct vkd3d_physical_device_info
     VkPhysicalDeviceVulkan11Features vulkan_1_1_features;
     VkPhysicalDeviceVulkan12Features vulkan_1_2_features;
     VkPhysicalDeviceVulkan13Features vulkan_1_3_features;
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamic_rendering_features;
+    VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2_features;
     VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional_rendering_features;
     VkPhysicalDeviceDepthClipEnableFeaturesEXT depth_clip_features;
     VkPhysicalDeviceTransformFeedbackFeaturesEXT xfb_features;
