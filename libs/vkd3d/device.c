@@ -70,6 +70,7 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
     VK_EXTENSION(KHR_DYNAMIC_RENDERING, KHR_dynamic_rendering),
     VK_EXTENSION(KHR_SYNCHRONIZATION_2, KHR_synchronization2),
     VK_EXTENSION(KHR_MAINTENANCE_4, KHR_maintenance4),
+    VK_EXTENSION(KHR_COPY_COMMANDS_2, KHR_copy_commands2),
     VK_EXTENSION(EXT_SUBGROUP_SIZE_CONTROL, EXT_subgroup_size_control),
     VK_EXTENSION(KHR_PIPELINE_LIBRARY, KHR_pipeline_library),
     VK_EXTENSION_DISABLE_COND(KHR_RAY_TRACING_PIPELINE, KHR_ray_tracing_pipeline, VKD3D_CONFIG_FLAG_STATIC(NO_DXR)),
@@ -2563,6 +2564,13 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     vkd3d_trace_physical_device_limits(physical_device_info);
 
     features = &physical_device_info->features2.features;
+
+    if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
+            (!vulkan_info->KHR_copy_commands2 || !vulkan_info->KHR_maintenance4))
+    {
+        ERR("Vulkan 1.2 device lacks VK_KHR_copy_commands2 or VK_KHR_maintenance4 support.\n");
+        return E_INVALIDARG;
+    }
 
     if (physical_device_info->properties2.properties.apiVersion < VK_API_VERSION_1_3 &&
             (!physical_device_info->dynamic_rendering_features.dynamicRendering ||
