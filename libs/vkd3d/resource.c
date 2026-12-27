@@ -10002,7 +10002,8 @@ static HRESULT d3d12_descriptor_heap_init_data_buffer(struct d3d12_descriptor_he
 #endif
 
     if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
-            (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
+            desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
+            (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) && buffer_size)
     {
         /* These auxiliary SSBOs are indexed with the bounded descriptor
          * index. Initialize unused entries (including the clamped null slot)
