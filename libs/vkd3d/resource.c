@@ -9710,6 +9710,13 @@ static void d3d12_descriptor_heap_zero_initialize(struct d3d12_descriptor_heap *
 
     switch (vk_descriptor_type)
     {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+        image_infos = vkd3d_calloc(descriptor_count, sizeof(*image_infos));
+        write.pImageInfo = image_infos;
+        for (i = 0; i < descriptor_count; i++)
+            image_infos[i].sampler = device->bindless_state.bounded_fallback_sampler;
+        break;
+
     case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
     case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
         image_infos = vkd3d_calloc(descriptor_count, sizeof(*image_infos));
@@ -9782,6 +9789,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_set(struct d3d12_descript
     VkDescriptorSetVariableDescriptorCountAllocateInfoEXT vk_variable_count_info;
     uint32_t descriptor_count = descriptor_heap->desc.NumDescriptors;
     const struct d3d12_device *device = descriptor_heap->device;
+    bool bounded = !!(device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED);
     VkDescriptorSetAllocateInfo vk_set_info;
     VkResult vr;
 
@@ -9795,7 +9803,7 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_set(struct d3d12_descript
     vk_variable_count_info.pDescriptorCounts = &descriptor_count;
 
     vk_set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    vk_set_info.pNext = &vk_variable_count_info;
+    vk_set_info.pNext = bounded ? NULL : &vk_variable_count_info;
     vk_set_info.descriptorPool = descriptor_heap->vk_descriptor_pool;
     vk_set_info.descriptorSetCount = 1;
     vk_set_info.pSetLayouts = &binding->vk_host_set_layout;
@@ -9809,7 +9817,10 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_set(struct d3d12_descript
         return hresult_from_vk_result(vr);
     }
 
-    if (binding->vk_init_null_descriptor_type != VK_DESCRIPTOR_TYPE_SAMPLER)
+    if (bounded && (descriptor_heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
+        descriptor_count = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+
+    if (binding->vk_init_null_descriptor_type != VK_DESCRIPTOR_TYPE_SAMPLER || bounded)
     {
         d3d12_descriptor_heap_zero_initialize(descriptor_heap,
                 binding->vk_init_null_descriptor_type, *vk_descriptor_set,
@@ -10360,6 +10371,14 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
         /* Match current agility SDK behaviour, older D3D12 runtimes would
          * either pass here, remove the device or return E_OUTOFMEMORY. */
         max_descriptor_count = d3d12_device_get_max_descriptor_heap_size(device, desc->Type);
+
+        if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+                desc->NumDescriptors > VKD3D_BOUNDED_DESCRIPTOR_COUNT)
+        {
+            WARN("Bounded descriptor mode supports at most %u shader-visible descriptors per heap.\\n",
+                    VKD3D_BOUNDED_DESCRIPTOR_COUNT);
+            return E_INVALIDARG;
+        }
 
         if (desc->NumDescriptors > max_descriptor_count)
         {
