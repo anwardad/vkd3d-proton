@@ -14699,7 +14699,7 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
             D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
         descriptor_count = root_signature->parameters[root_parameter_index].descriptor_table.descriptor_count;
 
-    if (descriptor_offset > VKD3D_BOUNDED_DESCRIPTOR_COUNT ||
+    if (descriptor_offset >= VKD3D_BOUNDED_DESCRIPTOR_COUNT ||
             descriptor_count > VKD3D_BOUNDED_DESCRIPTOR_COUNT -
                     min(descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT))
     {
