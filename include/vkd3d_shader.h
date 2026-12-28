@@ -345,6 +345,7 @@ struct vkd3d_shader_descriptor_table
 {
     uint32_t table_index;
     uint32_t binding_count;
+    uint32_t descriptor_count; /* Highest descriptor offset used by this table. */
     struct vkd3d_shader_resource_binding *first_binding;
 };
 
