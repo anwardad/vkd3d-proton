@@ -14721,7 +14721,7 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
                 descriptor_count > heap_descriptor_count - min(descriptor_offset, heap_descriptor_count))
         {
             WARN("Bounded descriptor table range at offset %u with extent %u exceeds the bound heap size %u. "
-                    "Shader-side accesses will be clamped to the final slot.\\n",
+                    "Shader-side accesses will be clamped to the final slot.\n",
                     descriptor_offset, descriptor_count, heap_descriptor_count);
         }
     }
@@ -14731,7 +14731,7 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
                     min(descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT))
     {
         WARN("Bounded descriptor table range at offset %u with extent %u exceeds the %u-slot window. "
-                "Shader-side accesses will be clamped to the final slot.\\n",
+                "Shader-side accesses will be clamped to the final slot.\n",
                 descriptor_offset, descriptor_count, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
     }
 
