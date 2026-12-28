@@ -14682,6 +14682,22 @@ static inline void d3d12_command_list_validate_heap_index(struct d3d12_command_l
 }
 #endif
 
+static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
+        const struct d3d12_command_list *list, uint32_t descriptor_offset)
+{
+    if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
+        return descriptor_offset;
+
+    if (descriptor_offset >= VKD3D_BOUNDED_DESCRIPTOR_COUNT)
+    {
+        WARN("Bounded descriptor table base offset %u exceeds the %u-slot window; "
+                "using slot zero.\n", descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
+        return 0;
+    }
+
+    return descriptor_offset;
+}
+
 static inline void d3d12_command_list_set_descriptor_table_embedded(struct d3d12_command_list *list,
         struct vkd3d_pipeline_bindings *bindings, unsigned int index,
         D3D12_GPU_DESCRIPTOR_HANDLE base_descriptor,
@@ -14703,8 +14719,9 @@ static inline void d3d12_command_list_set_descriptor_table_embedded(struct d3d12
         return;
     }
 
-    bindings->descriptor_tables[index] = d3d12_desc_heap_offset_from_embedded_gpu_handle(
-            base_descriptor, cbv_srv_uav_size_log2, sampler_size_log2);
+    bindings->descriptor_tables[index] = d3d12_command_list_validate_bounded_descriptor_table_offset(
+            list, d3d12_desc_heap_offset_from_embedded_gpu_handle(
+                    base_descriptor, cbv_srv_uav_size_log2, sampler_size_log2));
 
     if (root_signature)
     {
@@ -14742,7 +14759,8 @@ static inline void d3d12_command_list_set_descriptor_table(struct d3d12_command_
     }
 
     assert(index < ARRAY_SIZE(bindings->descriptor_tables));
-    bindings->descriptor_tables[index] = d3d12_desc_heap_offset_from_gpu_handle(base_descriptor);
+    bindings->descriptor_tables[index] = d3d12_command_list_validate_bounded_descriptor_table_offset(
+            list, d3d12_desc_heap_offset_from_gpu_handle(base_descriptor));
 
     if (root_signature)
     {
