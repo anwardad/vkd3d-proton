@@ -14683,22 +14683,33 @@ static inline void d3d12_command_list_validate_heap_index(struct d3d12_command_l
 #endif
 
 static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
-        const struct d3d12_command_list *list, uint32_t descriptor_offset)
+        const struct d3d12_command_list *list,
+        const struct vkd3d_pipeline_bindings *bindings, unsigned int root_parameter_index,
+        uint32_t descriptor_offset)
 {
+    const struct d3d12_root_signature *root_signature = bindings->root_signature;
+    uint32_t descriptor_count;
+
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
         return descriptor_offset;
 
-    if (descriptor_offset >= VKD3D_BOUNDED_DESCRIPTOR_COUNT)
+    descriptor_count = 0;
+    if (root_signature && root_parameter_index < root_signature->parameter_count &&
+            root_signature->parameters[root_parameter_index].parameter_type ==
+            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+        descriptor_count = root_signature->parameters[root_parameter_index].descriptor_table.descriptor_count;
+
+    if (descriptor_offset > VKD3D_BOUNDED_DESCRIPTOR_COUNT ||
+            descriptor_count > VKD3D_BOUNDED_DESCRIPTOR_COUNT -
+                    min(descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT))
     {
-        WARN("Bounded descriptor table base offset %u exceeds the %u-slot window; "
-                "shader-side descriptor indexing will clamp accesses to slot %u.\n",
-                descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT,
-                VKD3D_BOUNDED_DESCRIPTOR_COUNT - 1);
+        WARN("Bounded descriptor table range at offset %u with extent %u exceeds the %u-slot window. "
+                "Shader-side accesses will be clamped to the final slot.\n",
+                descriptor_offset, descriptor_count, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
     }
 
     /* Preserve the logical base. The bounded shader path clamps the final
-     * descriptor index after adding the table and dynamic offsets. Resetting
-     * the base to zero would incorrectly alias an out-of-range table to slot 0. */
+     * descriptor index after adding the table and dynamic offsets. */
     return descriptor_offset;
 }
 
@@ -14724,7 +14735,7 @@ static inline void d3d12_command_list_set_descriptor_table_embedded(struct d3d12
     }
 
     bindings->descriptor_tables[index] = d3d12_command_list_validate_bounded_descriptor_table_offset(
-            list, d3d12_desc_heap_offset_from_embedded_gpu_handle(
+            list, bindings, index, d3d12_desc_heap_offset_from_embedded_gpu_handle(
                     base_descriptor, cbv_srv_uav_size_log2, sampler_size_log2));
 
     if (root_signature)
@@ -14764,7 +14775,7 @@ static inline void d3d12_command_list_set_descriptor_table(struct d3d12_command_
 
     assert(index < ARRAY_SIZE(bindings->descriptor_tables));
     bindings->descriptor_tables[index] = d3d12_command_list_validate_bounded_descriptor_table_offset(
-            list, d3d12_desc_heap_offset_from_gpu_handle(base_descriptor));
+            list, bindings, index, d3d12_desc_heap_offset_from_gpu_handle(base_descriptor));
 
     if (root_signature)
     {
