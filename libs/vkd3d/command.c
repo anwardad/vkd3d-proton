@@ -14691,10 +14691,14 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
     if (descriptor_offset >= VKD3D_BOUNDED_DESCRIPTOR_COUNT)
     {
         WARN("Bounded descriptor table base offset %u exceeds the %u-slot window; "
-                "using slot zero.\n", descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
-        return 0;
+                "shader-side descriptor indexing will clamp accesses to slot %u.\n",
+                descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT,
+                VKD3D_BOUNDED_DESCRIPTOR_COUNT - 1);
     }
 
+    /* Preserve the logical base. The bounded shader path clamps the final
+     * descriptor index after adding the table and dynamic offsets. Resetting
+     * the base to zero would incorrectly alias an out-of-range table to slot 0. */
     return descriptor_offset;
 }
 
