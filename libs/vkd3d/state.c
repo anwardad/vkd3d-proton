@@ -921,6 +921,7 @@ static HRESULT d3d12_root_signature_init_root_descriptor_tables(struct d3d12_roo
             table->table_index = t++;
 
         table->binding_count = 0;
+        table->descriptor_count = 0;
         table->first_binding = &root_signature->bindings[context->binding_index];
 
         if (heap)
@@ -1058,6 +1059,13 @@ static HRESULT d3d12_root_signature_init_root_descriptor_tables(struct d3d12_roo
                 default:
                     FIXME("Unhandled descriptor range type %u.\n", range->RangeType);
             }
+
+            if (range->NumDescriptors == UINT32_MAX ||
+                    range_descriptor_offset > UINT32_MAX - range->NumDescriptors)
+                table->descriptor_count = UINT32_MAX;
+            else
+                table->descriptor_count = max(table->descriptor_count,
+                        range_descriptor_offset + range->NumDescriptors);
 
             range_descriptor_offset = binding.descriptor_offset + binding.register_count;
         }
