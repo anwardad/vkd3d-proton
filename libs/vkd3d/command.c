@@ -14688,8 +14688,7 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
         uint32_t descriptor_offset)
 {
     const struct d3d12_root_signature *root_signature = bindings->root_signature;
-    const struct d3d12_descriptor_heap *heap = NULL;
-    uint32_t descriptor_count, heap_descriptor_count;
+    uint32_t descriptor_count;
 
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
         return descriptor_offset;
@@ -14698,36 +14697,14 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
     if (root_signature && root_parameter_index < root_signature->parameter_count &&
             root_signature->parameters[root_parameter_index].parameter_type ==
             D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
-    {
         descriptor_count = root_signature->parameters[root_parameter_index].descriptor_table.descriptor_count;
-
-        if (root_signature->descriptor_table_mask_sampler & (1ull << root_parameter_index))
-            heap = list->descriptor_heap.buffers.sampler.heap;
-        else
-            heap = list->descriptor_heap.buffers.resource.heap;
-    }
-
-    /* Validate against the actual D3D12 heap as well as the fixed Vulkan
-     * descriptor window. A table may fit the Vulkan window but still point
-     * outside a smaller application-created heap. */
-    if (heap)
-    {
-        heap_descriptor_count = heap->desc.NumDescriptors;
-        if (descriptor_offset >= heap_descriptor_count ||
-                descriptor_count > heap_descriptor_count - min(descriptor_offset, heap_descriptor_count))
-        {
-            WARN("Bounded descriptor table range at offset %u with extent %u exceeds the bound heap size %u. "
-                    "Shader-side accesses will be clamped to the final slot.\\n",
-                    descriptor_offset, descriptor_count, heap_descriptor_count);
-        }
-    }
 
     if (descriptor_offset >= VKD3D_BOUNDED_DESCRIPTOR_COUNT ||
             descriptor_count > VKD3D_BOUNDED_DESCRIPTOR_COUNT -
                     min(descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT))
     {
         WARN("Bounded descriptor table range at offset %u with extent %u exceeds the %u-slot window. "
-                "Shader-side accesses will be clamped to the final slot.\\n",
+                "Shader-side accesses will be clamped to the final slot.\n",
                 descriptor_offset, descriptor_count, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
     }
 
