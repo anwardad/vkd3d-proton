@@ -25,6 +25,7 @@
 void test_create_root_signature(void)
 {
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_STATIC_SAMPLER_DESC bounded_static_samplers[5];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[2];
     D3D12_ROOT_PARAMETER root_parameters[3];
     ID3D12RootSignature *root_signature;
@@ -162,6 +163,45 @@ void test_create_root_signature(void)
     ok(hr == S_OK, "Failed to create root signature, hr %#x.\n", (int)hr);
     refcount = ID3D12RootSignature_Release(root_signature);
     ok(!refcount, "ID3D12RootSignature has %u references left.\n", refcount);
+
+    {
+        const char *config = getenv("VKD3D_CONFIG");
+        if (config && strstr(config, "force_bounded_descriptor_heap"))
+        {
+            memset(bounded_static_samplers, 0, sizeof(bounded_static_samplers));
+            for (i = 0; i < ARRAY_SIZE(bounded_static_samplers); ++i)
+            {
+                bounded_static_samplers[i].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+                bounded_static_samplers[i].AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                bounded_static_samplers[i].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                bounded_static_samplers[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+                bounded_static_samplers[i].MaxAnisotropy = 1;
+                bounded_static_samplers[i].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+                bounded_static_samplers[i].BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
+                bounded_static_samplers[i].MinLOD = 0.0f;
+                bounded_static_samplers[i].MaxLOD = D3D12_FLOAT32_MAX;
+                bounded_static_samplers[i].ShaderRegister = i;
+                bounded_static_samplers[i].RegisterSpace = 0;
+                bounded_static_samplers[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            }
+
+            root_signature_desc.NumParameters = 0;
+            root_signature_desc.pParameters = NULL;
+            root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+            root_signature_desc.NumStaticSamplers = 4;
+            root_signature_desc.pStaticSamplers = bounded_static_samplers;
+            hr = create_root_signature(device, &root_signature_desc, &root_signature);
+            ok(hr == S_OK, "Failed to create root signature with four bounded static samplers, hr %#x.\\n", (int)hr);
+            if (SUCCEEDED(hr))
+                ID3D12RootSignature_Release(root_signature);
+
+            root_signature_desc.NumStaticSamplers = 5;
+            hr = create_root_signature(device, &root_signature_desc, &root_signature);
+            ok(hr == E_NOTIMPL, "Expected five bounded static samplers to be rejected, hr %#x.\\n", (int)hr);
+            if (SUCCEEDED(hr))
+                ID3D12RootSignature_Release(root_signature);
+        }
+    }
 
     refcount = ID3D12Device_Release(device);
     ok(!refcount, "ID3D12Device has %u references left.\n", refcount);
