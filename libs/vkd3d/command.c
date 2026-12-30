@@ -14734,7 +14734,7 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
                     min(descriptor_offset, bounded_descriptor_count))
     {
         WARN("Bounded descriptor table range at offset %u with extent %u exceeds the %u-slot window. "
-                "Shader-side accesses will be clamped to the final slot.\\n",
+                "Shader-side accesses will be clamped to the final slot.\n",
                 descriptor_offset, descriptor_count, bounded_descriptor_count);
     }
 
