@@ -504,7 +504,7 @@ static HRESULT d3d12_root_signature_info_from_desc(struct d3d12_root_signature_i
     if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
             desc->NumStaticSamplers > 4)
     {
-        WARN("Bounded descriptor mode supports at most four static samplers per root signature.\\n");
+        WARN("Bounded descriptor mode supports at most four static samplers per root signature.\n");
         return E_NOTIMPL;
     }
 
