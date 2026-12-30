@@ -16,11 +16,19 @@ void main(uint3 id : SV_DispatchThreadID)
     float value_cmp_grad = depth_texture.SampleCmpGrad(comparison_sampler, uv, 0.9,
             float2(0.25, 0.0), float2(0.0, 0.25));
     float4 value_gather_cmp = depth_texture.GatherCmp(comparison_sampler, uv, 0.9);
-    output[id.x * 7] = (uint)(value_level * 1000.0 + 0.5);
-    output[id.x * 7 + 1] = (uint)(value_grad * 1000.0 + 0.5);
-    output[id.x * 7 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
-    output[id.x * 7 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
-    output[id.x * 7 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
-    output[id.x * 7 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
-    output[id.x * 7 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
+    float value_cmp = depth_texture.SampleCmp(comparison_sampler, uv, 0.9);
+    float value_cmp_level_zero = depth_texture.SampleCmpLevelZero(comparison_sampler, uv, 0.9);
+    float value_cmp_level = depth_texture.SampleCmpLevel(comparison_sampler, uv, 0.9, 0.0);
+    float value_cmp_bias = depth_texture.SampleCmpBias(comparison_sampler, uv, 0.9, 1.0);
+    output[id.x * 11] = (uint)(value_level * 1000.0 + 0.5);
+    output[id.x * 11 + 1] = (uint)(value_grad * 1000.0 + 0.5);
+    output[id.x * 11 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
+    output[id.x * 11 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
+    output[id.x * 11 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
+    output[id.x * 11 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
+    output[id.x * 11 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
+    output[id.x * 11 + 7] = (uint)(value_cmp * 1000.0 + 0.5);
+    output[id.x * 11 + 8] = (uint)(value_cmp_level_zero * 1000.0 + 0.5);
+    output[id.x * 11 + 9] = (uint)(value_cmp_level * 1000.0 + 0.5);
+    output[id.x * 11 + 10] = (uint)(value_cmp_bias * 1000.0 + 0.5);
 }
