@@ -30,7 +30,7 @@ void test_create_root_signature(void)
     D3D12_ROOT_PARAMETER root_parameters[3];
     ID3D12RootSignature *root_signature;
     ID3D12Device *device, *tmp_device;
-    unsigned int refcount;
+    unsigned int refcount, i;
     HRESULT hr;
 
     if (!(device = create_device()))
@@ -191,7 +191,7 @@ void test_create_root_signature(void)
             root_signature_desc.NumStaticSamplers = 4;
             root_signature_desc.pStaticSamplers = bounded_static_samplers;
             hr = create_root_signature(device, &root_signature_desc, &root_signature);
-            ok(hr == S_OK, "Failed to create root signature with four bounded static samplers, hr %#x.\\n", (int)hr);
+            ok(hr == S_OK, "Failed to create root signature with four bounded static samplers, hr %#x.\n", (int)hr);
             if (SUCCEEDED(hr))
                 ID3D12RootSignature_Release(root_signature);
 
