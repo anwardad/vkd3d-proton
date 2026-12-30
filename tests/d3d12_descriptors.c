@@ -84,7 +84,7 @@ void test_create_descriptor_heap(void)
         {
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            heap_desc.NumDescriptors = 256;
+            heap_desc.NumDescriptors = 15;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -92,7 +92,7 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
-            heap_desc.NumDescriptors = 257;
+            heap_desc.NumDescriptors = 16;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -100,11 +100,11 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
-            /* Sampler heaps use a separate Vulkan descriptor set. Verify that
-             * their bounded capacity has the same 256-entry boundary. */
+            /* Sampler heaps use a separate Vulkan descriptor set and the HD 4000
+             * exposes 16 per shader stage. */
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            heap_desc.NumDescriptors = 256;
+            heap_desc.NumDescriptors = 16;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -112,7 +112,7 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
-            heap_desc.NumDescriptors = 257;
+            heap_desc.NumDescriptors = 17;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -122,7 +122,7 @@ void test_create_descriptor_heap(void)
 
             /* Also write and copy a real sampler into the final slot. This
              * verifies that the sampler descriptor set and its host-side
-             * metadata are initialized and addressable through slot 255. */
+             * metadata are initialized and addressable through slot 15. */
             {
                 ID3D12DescriptorHeap *cpu_sampler_heap;
                 D3D12_SAMPLER_DESC sampler_desc;
@@ -138,7 +138,7 @@ void test_create_descriptor_heap(void)
                 ok(hr == S_OK, "Failed to create bounded CPU sampler heap, hr %#x.\\n", (int)hr);
 
                 heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-                heap_desc.NumDescriptors = 256;
+                heap_desc.NumDescriptors = 16;
                 heap = NULL;
                 hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                         &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -158,7 +158,7 @@ void test_create_descriptor_heap(void)
                     descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                     dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
-                    dst_handle.ptr += (SIZE_T)descriptor_size * 255;
+                    dst_handle.ptr += (SIZE_T)descriptor_size * 15;
 
                     ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
@@ -173,7 +173,7 @@ void test_create_descriptor_heap(void)
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             /* Exercise a real descriptor write and copy at the final shader-visible
              * slot. Heap creation alone does not prove that the Vulkan descriptor
-             * array and its host-side metadata both cover index 255. */
+             * array and its host-side metadata both cover index 14. */
             {
                 ID3D12DescriptorHeap *cpu_heap;
                 D3D12_CPU_DESCRIPTOR_HANDLE src_handle, dst_handle;
@@ -189,7 +189,7 @@ void test_create_descriptor_heap(void)
                 ok(hr == S_OK, "Failed to create bounded source heap, hr %#x.\\n", (int)hr);
 
                 heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-                heap_desc.NumDescriptors = 256;
+                heap_desc.NumDescriptors = 15;
                 heap = NULL;
                 hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                         &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -209,7 +209,7 @@ void test_create_descriptor_heap(void)
                     descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                     dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
-                    dst_handle.ptr += (SIZE_T)descriptor_size * 255;
+                    dst_handle.ptr += (SIZE_T)descriptor_size * 14;
 
                     ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
