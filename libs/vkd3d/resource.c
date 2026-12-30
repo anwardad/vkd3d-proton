@@ -9680,7 +9680,8 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_pool(struct d3d12_descrip
         }
 
         if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
-            vk_pool_size->descriptorCount += VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+            vk_pool_size->descriptorCount += descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                    ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
         else
             vk_pool_size->descriptorCount += descriptor_heap->desc.NumDescriptors;
 
@@ -9870,7 +9871,8 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_set(struct d3d12_descript
     }
 
     if (bounded && (descriptor_heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
-        descriptor_count = VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+        descriptor_count = descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
 
     if (binding->vk_init_null_descriptor_type != VK_DESCRIPTOR_TYPE_SAMPLER || bounded)
     {
@@ -10458,14 +10460,17 @@ HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
          * either pass here, remove the device or return E_OUTOFMEMORY. */
         max_descriptor_count = d3d12_device_get_max_descriptor_heap_size(device, desc->Type);
 
-        if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
-                desc->NumDescriptors > VKD3D_BOUNDED_DESCRIPTOR_COUNT)
+        if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
         {
-            WARN("Bounded descriptor mode supports at most %u descriptors per shader-visible heap.\n",
-                    VKD3D_BOUNDED_DESCRIPTOR_COUNT);
-            return E_INVALIDARG;
+            uint32_t bounded_count = desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                    ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+            if (desc->NumDescriptors > bounded_count)
+            {
+                WARN("Bounded descriptor mode supports at most %u descriptors per shader-visible heap.\\n",
+                        bounded_count);
+                return E_INVALIDARG;
+            }
         }
-
         if (desc->NumDescriptors > max_descriptor_count)
         {
             WARN("Unsupported descriptor count %u for heap type %u (max %zu).\n", desc->NumDescriptors, desc->Type, max_descriptor_count);
