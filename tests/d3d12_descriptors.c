@@ -101,10 +101,10 @@ void test_create_descriptor_heap(void)
                 ID3D12DescriptorHeap_Release(heap);
 
             /* Sampler heaps use a separate Vulkan descriptor set and the HD 4000
-             * exposes 16 per shader stage. */
+             * has 16 per-stage sampler slots, four reserved for static samplers. */
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            heap_desc.NumDescriptors = 16;
+            heap_desc.NumDescriptors = 12;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -112,7 +112,7 @@ void test_create_descriptor_heap(void)
             if (SUCCEEDED(hr))
                 ID3D12DescriptorHeap_Release(heap);
 
-            heap_desc.NumDescriptors = 17;
+            heap_desc.NumDescriptors = 13;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
@@ -122,7 +122,7 @@ void test_create_descriptor_heap(void)
 
             /* Also write and copy a real sampler into the final slot. This
              * verifies that the sampler descriptor set and its host-side
-             * metadata are initialized and addressable through slot 15. */
+             * metadata are initialized and addressable through slot 11. */
             {
                 ID3D12DescriptorHeap *cpu_sampler_heap;
                 D3D12_SAMPLER_DESC sampler_desc;
@@ -158,7 +158,7 @@ void test_create_descriptor_heap(void)
                     descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                     dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
-                    dst_handle.ptr += (SIZE_T)descriptor_size * 15;
+                    dst_handle.ptr += (SIZE_T)descriptor_size * 11;
 
                     ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
