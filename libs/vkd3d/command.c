@@ -14690,7 +14690,7 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
     const struct d3d12_root_signature *root_signature = bindings->root_signature;
     const struct d3d12_descriptor_heap *heap = NULL;
     const struct vkd3d_shader_descriptor_table *table;
-    uint32_t descriptor_count, heap_descriptor_count;
+    uint32_t descriptor_count, heap_descriptor_count, bounded_descriptor_count;
 
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
         return descriptor_offset;
@@ -14711,6 +14711,9 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
             heap = list->descriptor_heap.buffers.resource.heap;
     }
 
+    bounded_descriptor_count = heap && heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+            ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+
     /* Validate against the actual D3D12 heap as well as the fixed Vulkan
      * descriptor window. A table may fit the Vulkan window but still point
      * outside a smaller application-created heap. */
@@ -14726,13 +14729,13 @@ static uint32_t d3d12_command_list_validate_bounded_descriptor_table_offset(
         }
     }
 
-    if (descriptor_offset >= VKD3D_BOUNDED_DESCRIPTOR_COUNT ||
-            descriptor_count > VKD3D_BOUNDED_DESCRIPTOR_COUNT -
-                    min(descriptor_offset, VKD3D_BOUNDED_DESCRIPTOR_COUNT))
+    if (descriptor_offset >= bounded_descriptor_count ||
+            descriptor_count > bounded_descriptor_count -
+                    min(descriptor_offset, bounded_descriptor_count))
     {
         WARN("Bounded descriptor table range at offset %u with extent %u exceeds the %u-slot window. "
-                "Shader-side accesses will be clamped to the final slot.\n",
-                descriptor_offset, descriptor_count, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
+                "Shader-side accesses will be clamped to the final slot.\\n",
+                descriptor_offset, descriptor_count, bounded_descriptor_count);
     }
 
     /* Preserve the logical base. The bounded shader path clamps the final
