@@ -134,21 +134,22 @@ void test_bindless_heap_sm66_texture_sampler(void)
 {
     static const float mip0[] = { 0.1f, 0.2f, 0.3f, 0.9f };
     static const float mip1[] = { 0.3f, 0.7f };
-    static const uint32_t expected[] = { 900, 900, 1000, 700, 700, 0, 100, 100, 0, 300, 300, 0 };
+    static const uint32_t expected[] = { 900, 900, 1000, 700, 700, 0, 100, 100, 1000, 300, 300, 0 };
     D3D12_SUBRESOURCE_DATA texture_data[2];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
+    D3D12_DEPTH_STENCIL_VIEW_DESC dsv_desc;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
     D3D12_SAMPLER_DESC sampler_desc;
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
-    ID3D12DescriptorHeap *resource_heap, *sampler_heap;
+    ID3D12DescriptorHeap *resource_heap, *sampler_heap, *dsv_heap;
     ID3D12DescriptorHeap *heaps[2];
-    ID3D12Resource *texture, *output;
+    ID3D12Resource *texture, *depth_texture, *output;
     struct resource_readback rb;
     struct test_context context;
     ID3D12Device *device;
-    unsigned int descriptor_size, sampler_descriptor_size;
+    unsigned int descriptor_size, sampler_descriptor_size, dsv_descriptor_size;
     unsigned int i;
     HRESULT hr;
 
@@ -189,6 +190,25 @@ void test_bindless_heap_sm66_texture_sampler(void)
     transition_resource_state(context.list, texture, D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
+    depth_texture = create_default_texture2d(device, 4, 1, 1, 2, DXGI_FORMAT_R32_TYPELESS,
+            D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    dsv_heap = create_cpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2);
+    dsv_descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+    memset(&dsv_desc, 0, sizeof(dsv_desc));
+    dsv_desc.Format = DXGI_FORMAT_D32_FLOAT;
+    dsv_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    for (i = 0; i < 2; i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(dsv_heap);
+        cpu_handle.ptr += i * dsv_descriptor_size;
+        dsv_desc.Texture2D.MipSlice = i;
+        ID3D12Device_CreateDepthStencilView(device, depth_texture, &dsv_desc, cpu_handle);
+        ID3D12GraphicsCommandList_ClearDepthStencilView(context.list, cpu_handle,
+                D3D12_CLEAR_FLAG_DEPTH, i == 0 ? 0.9f : 0.7f, 0, 0, NULL);
+    }
+    transition_resource_state(context.list, depth_texture, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
     output = create_default_buffer(device, sizeof(expected), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
@@ -210,6 +230,14 @@ void test_bindless_heap_sm66_texture_sampler(void)
         cpu_handle.ptr += (11 + i) * descriptor_size;
         srv_desc.Texture2D.MostDetailedMip = i;
         ID3D12Device_CreateShaderResourceView(device, texture, &srv_desc, cpu_handle);
+    }
+
+    for (i = 0; i < 2; i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(resource_heap);
+        cpu_handle.ptr += (9 + i) * descriptor_size;
+        srv_desc.Texture2D.MostDetailedMip = i;
+        ID3D12Device_CreateShaderResourceView(device, depth_texture, &srv_desc, cpu_handle);
     }
 
     memset(&uav_desc, 0, sizeof(uav_desc));
@@ -260,7 +288,9 @@ void test_bindless_heap_sm66_texture_sampler(void)
 
     ID3D12DescriptorHeap_Release(sampler_heap);
     ID3D12DescriptorHeap_Release(resource_heap);
+    ID3D12DescriptorHeap_Release(dsv_heap);
     ID3D12Resource_Release(output);
+    ID3D12Resource_Release(depth_texture);
     ID3D12Resource_Release(texture);
     destroy_test_context(&context);
 }
