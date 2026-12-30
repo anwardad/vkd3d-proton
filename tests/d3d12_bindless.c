@@ -50,7 +50,7 @@ void test_bindless_heap_sm66_uav_counter(void)
     const char *config = getenv("VKD3D_CONFIG");
     unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 11 : 0;
     unsigned int descriptor_heap_size = descriptor_index_base ? 15 : 4;
-    unsigned int i, j;
+    unsigned int i;
     HRESULT hr;
 
 #include "shaders/bindless/headers/bindless_heap_sm66_uav_counter.h"
@@ -157,7 +157,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     struct test_context context;
     ID3D12Device *device;
     unsigned int descriptor_size, sampler_descriptor_size, dsv_descriptor_size;
-    unsigned int i;
+    unsigned int i, j;
     HRESULT hr;
 
     if (!init_compute_test_context(&context))
@@ -323,6 +323,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
 
     for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
     {
+        reset_command_list(context.list, context.allocator);
         get_texture_readback_with_command_list(uav_textures[i], 0, &rb, context.queue, context.list);
         for (j = 0; j < 8; j++)
         {
