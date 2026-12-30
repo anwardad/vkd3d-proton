@@ -499,6 +499,15 @@ static HRESULT d3d12_root_signature_info_from_desc(struct d3d12_root_signature_i
 
     memset(info, 0, sizeof(*info));
 
+    /* The bounded sampler array consumes 12 descriptors per stage. Keep
+     * four of HD 4000's 16 sampler slots available for static root samplers. */
+    if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            desc->NumStaticSamplers > 4)
+    {
+        WARN("Bounded descriptor mode supports at most four static samplers per root signature.\\n");
+        return E_NOTIMPL;
+    }
+
     local_root_signature = !!(desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE);
 
     /* Need to emit bindings for the magic internal table binding. */
