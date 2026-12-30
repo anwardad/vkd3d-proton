@@ -7,6 +7,8 @@ void main(uint3 id : SV_DispatchThreadID)
     Texture2D<float> texture = ResourceDescriptorHeap[NonUniformResourceIndex(texture_index)];
     Texture2D<float> depth_texture =
             ResourceDescriptorHeap[NonUniformResourceIndex(9 + (id.x & 1))];
+    RWTexture2D<uint> uav_texture =
+            ResourceDescriptorHeap[NonUniformResourceIndex(7 + (id.x & 1))];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(sampler_index)];
     SamplerComparisonState comparison_sampler =
             SamplerDescriptorHeap[NonUniformResourceIndex(2 + sampler_index)];
@@ -22,19 +24,23 @@ void main(uint3 id : SV_DispatchThreadID)
     float value_cmp_bias = depth_texture.SampleCmpBias(comparison_sampler, uv, 0.9, 1.0);
     float value_load = texture.Load(int3(0, 0, 0));
     uint width, height;
+    uint previous;
     texture.GetDimensions(width, height);
-    output[id.x * 14] = (uint)(value_level * 1000.0 + 0.5);
-    output[id.x * 14 + 1] = (uint)(value_grad * 1000.0 + 0.5);
-    output[id.x * 14 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
-    output[id.x * 14 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
-    output[id.x * 14 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
-    output[id.x * 14 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
-    output[id.x * 14 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
-    output[id.x * 14 + 7] = (uint)(value_cmp * 1000.0 + 0.5);
-    output[id.x * 14 + 8] = (uint)(value_cmp_level_zero * 1000.0 + 0.5);
-    output[id.x * 14 + 9] = (uint)(value_cmp_level * 1000.0 + 0.5);
-    output[id.x * 14 + 10] = (uint)(value_cmp_bias * 1000.0 + 0.5);
-    output[id.x * 14 + 11] = (uint)(value_load * 1000.0 + 0.5);
-    output[id.x * 14 + 12] = width;
-    output[id.x * 14 + 13] = height;
+    uav_texture[uint2(id.x, 0)] = 40 + id.x;
+    InterlockedAdd(uav_texture[uint2(id.x + 4, 0)], 1, previous);
+    output[id.x * 15] = (uint)(value_level * 1000.0 + 0.5);
+    output[id.x * 15 + 1] = (uint)(value_grad * 1000.0 + 0.5);
+    output[id.x * 15 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
+    output[id.x * 15 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
+    output[id.x * 15 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
+    output[id.x * 15 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
+    output[id.x * 15 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
+    output[id.x * 15 + 7] = (uint)(value_cmp * 1000.0 + 0.5);
+    output[id.x * 15 + 8] = (uint)(value_cmp_level_zero * 1000.0 + 0.5);
+    output[id.x * 15 + 9] = (uint)(value_cmp_level * 1000.0 + 0.5);
+    output[id.x * 15 + 10] = (uint)(value_cmp_bias * 1000.0 + 0.5);
+    output[id.x * 15 + 11] = (uint)(value_load * 1000.0 + 0.5);
+    output[id.x * 15 + 12] = width;
+    output[id.x * 15 + 13] = height;
+    output[id.x * 15 + 14] = previous;
 }

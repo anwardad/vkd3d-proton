@@ -50,7 +50,7 @@ void test_bindless_heap_sm66_uav_counter(void)
     const char *config = getenv("VKD3D_CONFIG");
     unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 11 : 0;
     unsigned int descriptor_heap_size = descriptor_index_base ? 15 : 4;
-    unsigned int i;
+    unsigned int i, j;
     HRESULT hr;
 
 #include "shaders/bindless/headers/bindless_heap_sm66_uav_counter.h"
@@ -134,7 +134,14 @@ void test_bindless_heap_sm66_texture_sampler(void)
 {
     static const float mip0[] = { 0.1f, 0.2f, 0.3f, 0.9f };
     static const float mip1[] = { 0.3f, 0.7f };
-    static const uint32_t expected[] = { 900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1 };
+    static const uint32_t initial_uav_data[] = { 10, 10, 10, 10, 10, 10, 10, 10 };
+    static const uint32_t expected[] = {
+        900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1,
+        10, 700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2,
+        1, 10, 100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100,
+        4, 1, 10, 300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        300, 2, 1, 10
+    };
     D3D12_SUBRESOURCE_DATA texture_data[2];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
@@ -145,7 +152,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
     ID3D12DescriptorHeap *resource_heap, *sampler_heap, *dsv_heap;
     ID3D12DescriptorHeap *heaps[2];
-    ID3D12Resource *texture, *depth_texture, *output;
+    ID3D12Resource *texture, *depth_texture, *output, *uav_textures[2];
     struct resource_readback rb;
     struct test_context context;
     ID3D12Device *device;
@@ -187,8 +194,21 @@ void test_bindless_heap_sm66_texture_sampler(void)
     texture_data[1].SlicePitch = sizeof(mip1);
     upload_texture_data(texture, texture_data, ARRAY_SIZE(texture_data), context.queue, context.list);
     reset_command_list(context.list, context.allocator);
+    for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
+    {
+        uav_textures[i] = create_default_texture2d(device, 8, 1, 1, 1, DXGI_FORMAT_R32_UINT,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+        texture_data[0].pData = initial_uav_data;
+        texture_data[0].RowPitch = sizeof(initial_uav_data);
+        texture_data[0].SlicePitch = sizeof(initial_uav_data);
+        upload_texture_data(uav_textures[i], texture_data, 1, context.queue, context.list);
+        reset_command_list(context.list, context.allocator);
+    }
     transition_resource_state(context.list, texture, D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
+        transition_resource_state(context.list, uav_textures[i], D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     depth_texture = create_default_texture2d(device, 4, 1, 1, 2, DXGI_FORMAT_R32_TYPELESS,
             D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -241,6 +261,18 @@ void test_bindless_heap_sm66_texture_sampler(void)
     }
 
     memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.Format = DXGI_FORMAT_R32_UINT;
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    uav_desc.Texture2D.MipSlice = 0;
+    uav_desc.Texture2D.PlaneSlice = 0;
+    for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(resource_heap);
+        cpu_handle.ptr += (7 + i) * descriptor_size;
+        ID3D12Device_CreateUnorderedAccessView(device, uav_textures[i], NULL, &uav_desc, cpu_handle);
+    }
+
+    memset(&uav_desc, 0, sizeof(uav_desc));
     uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
     uav_desc.Format = DXGI_FORMAT_UNKNOWN;
     uav_desc.Buffer.NumElements = ARRAY_SIZE(expected);
@@ -278,6 +310,9 @@ void test_bindless_heap_sm66_texture_sampler(void)
 
     transition_resource_state(context.list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
+        transition_resource_state(context.list, uav_textures[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COPY_SOURCE);
     get_buffer_readback_with_command_list(output, DXGI_FORMAT_R32_UINT, &rb, context.queue, context.list);
     for (i = 0; i < ARRAY_SIZE(expected); i++)
     {
@@ -286,10 +321,30 @@ void test_bindless_heap_sm66_texture_sampler(void)
     }
     release_resource_readback(&rb);
 
+    for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
+    {
+        get_texture_readback_with_command_list(uav_textures[i], 0, &rb, context.queue, context.list);
+        for (j = 0; j < 8; j++)
+        {
+            uint32_t value = get_readback_uint(&rb, j, 0, 0);
+            uint32_t expected_value = 10;
+            if (j < 4 && (j & 1) == i)
+                expected_value = 40 + j;
+            else if (j >= 4 && ((j - 4) & 1) == i)
+                expected_value = 11;
+            ok(value == expected_value,
+                    "UAV texture %u texel %u returned %u, expected %u.\\n",
+                    i, j, value, expected_value);
+        }
+        release_resource_readback(&rb);
+    }
+
     ID3D12DescriptorHeap_Release(sampler_heap);
     ID3D12DescriptorHeap_Release(resource_heap);
     ID3D12DescriptorHeap_Release(dsv_heap);
     ID3D12Resource_Release(output);
+    for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
+        ID3D12Resource_Release(uav_textures[i]);
     ID3D12Resource_Release(depth_texture);
     ID3D12Resource_Release(texture);
     destroy_test_context(&context);
