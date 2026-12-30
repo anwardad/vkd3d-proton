@@ -15,7 +15,12 @@ void main(uint3 id : SV_DispatchThreadID)
     float value_grad = texture.SampleGrad(sampler, uv, float2(0.25, 0.0), float2(0.0, 0.25));
     float value_cmp_grad = depth_texture.SampleCmpGrad(comparison_sampler, uv, 0.9,
             float2(0.25, 0.0), float2(0.0, 0.25));
-    output[id.x * 3] = (uint)(value_level * 1000.0 + 0.5);
-    output[id.x * 3 + 1] = (uint)(value_grad * 1000.0 + 0.5);
-    output[id.x * 3 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
+    float4 value_gather_cmp = depth_texture.GatherCmp(comparison_sampler, uv, 0.9);
+    output[id.x * 7] = (uint)(value_level * 1000.0 + 0.5);
+    output[id.x * 7 + 1] = (uint)(value_grad * 1000.0 + 0.5);
+    output[id.x * 7 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
+    output[id.x * 7 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
+    output[id.x * 7 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
+    output[id.x * 7 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
+    output[id.x * 7 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
 }
