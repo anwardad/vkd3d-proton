@@ -22,6 +22,13 @@
 #define VKD3D_DBG_CHANNEL VKD3D_DBG_CHANNEL_API
 #include "d3d12_crosstest.h"
 
+static bool bounded_descriptor_heap_mode_enabled(void)
+{
+    const char *config = getenv("VKD3D_CONFIG");
+    return config && strstr(config, "force_bounded_descriptor_heap");
+}
+
+
 void test_bindless_heap_sm66_uav_counter(void)
 {
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
@@ -116,6 +123,13 @@ void test_bindless_heap_sm66_uav_counter(void)
 
 void test_bindless_heap_sm66(void)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
@@ -398,6 +412,13 @@ void test_bindless_heap_sm66(void)
 
 static void test_bindless_srv(bool use_dxil)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[3];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[4];
@@ -573,6 +594,13 @@ void test_bindless_srv_dxil(void)
 
 static void test_bindless_samplers(bool use_dxil)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[3];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[2];
@@ -725,6 +753,13 @@ void test_bindless_samplers_dxil(void)
 
 void test_bindless_full_root_parameters_sm51(void)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[63];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[63];
@@ -846,6 +881,13 @@ void test_bindless_full_root_parameters_sm51(void)
 
 static void test_bindless_cbv(bool use_dxil)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[2];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges;
@@ -968,6 +1010,13 @@ static void test_bindless_cbv(bool use_dxil)
 
 static void test_bindless_uav(bool use_dxil)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[1];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[2];
@@ -1124,6 +1173,13 @@ void test_bindless_cbv_dxil(void)
 
 static void test_bindless_uav_counter(bool use_dxil)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[1];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[1];
@@ -1286,6 +1342,13 @@ void test_bindless_uav_counter_dxil(void)
 
 static void test_bindless_bufinfo(bool use_dxil)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_ROOT_PARAMETER root_parameters[1];
     D3D12_DESCRIPTOR_RANGE descriptor_ranges[2];
@@ -1441,6 +1504,13 @@ void test_bindless_bufinfo_dxil(void)
 
 void test_divergent_buffer_index_varying(void)
 {
+    if (bounded_descriptor_heap_mode_enabled())
+    {
+        skip("Test requires a shader-visible descriptor heap larger than the HD 4000 bounded window.\\n");
+        return;
+    }
+
+
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso_desc;
     D3D12_DESCRIPTOR_RANGE desc_range;
 
