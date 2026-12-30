@@ -9,8 +9,8 @@ jobs:
 
     steps:
     - name: Install dependencies
-      run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm
-    
+      run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm vulkan-icd-loader vulkan-swrast
+
     - name: Checkout code
       uses: actions/checkout@v7
       with:
@@ -43,6 +43,13 @@ jobs:
         export CXX="g++"
         meson setup -Denable_tests=True -Denable_extras=True -Dc_args='-Wformat=2 -Wno-format-truncation -Wno-format-nonliteral' --buildtype release build-native-gcc-x64
         ninja -C build-native-gcc-x64
+
+    - name: Run bounded descriptor heap runtime test on Lavapipe
+      run: |
+        export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+        export VKD3D_CONFIG=force_bounded_descriptor_heap
+        export VKD3D_TEST_MATCH=bindless_heap_sm66_uav_counter
+        ./build-native-gcc-x64/tests/d3d12
 
     - name: Build Native Clang x64
       run: |
