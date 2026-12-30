@@ -34,8 +34,8 @@ void test_bindless_heap_sm66_uav_counter(void)
     struct resource_readback rb;
     static const uint32_t counts[] = { 129, 234, 22, 31 };
     const char *config = getenv("VKD3D_CONFIG");
-    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 252 : 0;
-    unsigned int descriptor_heap_size = descriptor_index_base ? 256 : 4;
+    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 11 : 0;
+    unsigned int descriptor_heap_size = descriptor_index_base ? 15 : 4;
     unsigned int i;
     HRESULT hr;
 
