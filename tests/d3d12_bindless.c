@@ -39,6 +39,7 @@ static bool bounded_descriptor_heap_mode_enabled(void)
 void test_bindless_heap_sm66_uav_counter(void)
 {
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_ROOT_PARAMETER root_parameters[1];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
     ID3D12DescriptorHeap *heap;
@@ -139,7 +140,6 @@ void test_bindless_heap_sm66_texture_sampler(void)
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
-    D3D12_ROOT_PARAMETER root_parameters[1];
     D3D12_SAMPLER_DESC sampler_desc;
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
     ID3D12DescriptorHeap *resource_heap, *sampler_heap;
