@@ -138,7 +138,7 @@ void test_create_descriptor_heap(void)
                 ok(hr == S_OK, "Failed to create bounded CPU sampler heap, hr %#x.\\n", (int)hr);
 
                 heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-                heap_desc.NumDescriptors = 16;
+                heap_desc.NumDescriptors = 12;
                 heap = NULL;
                 hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                         &IID_ID3D12DescriptorHeap, (void **)&heap);
