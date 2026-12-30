@@ -22,6 +22,13 @@
 #define VKD3D_DBG_CHANNEL VKD3D_DBG_CHANNEL_API
 #include "d3d12_crosstest.h"
 
+#if defined(__has_include)
+# if __has_include("shaders/bindless/headers/bindless_heap_sm66_sample.h")
+#  include "shaders/bindless/headers/bindless_heap_sm66_sample.h"
+#  define VKD3D_HAVE_BOUNDED_SM66_SAMPLE_SHADER
+# endif
+#endif
+
 static bool bounded_descriptor_heap_mode_enabled(void)
 {
     const char *config = getenv("VKD3D_CONFIG");
@@ -120,6 +127,141 @@ void test_bindless_heap_sm66_uav_counter(void)
     ID3D12Resource_Release(resource);
     destroy_test_context(&context);
 }
+
+
+#ifdef VKD3D_HAVE_BOUNDED_SM66_SAMPLE_SHADER
+void test_bindless_heap_sm66_texture_sampler(void)
+{
+    static const float mip0[] = { 0.1f, 0.2f, 0.3f, 0.9f };
+    static const float mip1[] = { 0.3f, 0.7f };
+    static const uint32_t expected[] = { 900, 700, 100, 300 };
+    D3D12_SUBRESOURCE_DATA texture_data[2];
+    D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    D3D12_ROOT_PARAMETER root_parameters[1];
+    D3D12_SAMPLER_DESC sampler_desc;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
+    ID3D12DescriptorHeap *resource_heap, *sampler_heap;
+    ID3D12DescriptorHeap *heaps[2];
+    ID3D12Resource *texture, *output;
+    struct resource_readback rb;
+    struct test_context context;
+    ID3D12Device *device;
+    unsigned int descriptor_size, sampler_descriptor_size;
+    unsigned int i;
+    HRESULT hr;
+
+    if (!init_compute_test_context(&context))
+        return;
+
+    device = context.device;
+    shader_model.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+    hr = ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_SHADER_MODEL,
+            &shader_model, sizeof(shader_model));
+    if (FAILED(hr) || shader_model.HighestShaderModel < D3D_SHADER_MODEL_6_6)
+    {
+        skip("Shader model 6.6 not supported by device.\n");
+        destroy_test_context(&context);
+        return;
+    }
+
+    memset(&root_signature_desc, 0, sizeof(root_signature_desc));
+    root_signature_desc.Flags =
+            D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+            D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+    root_signature_desc.pParameters = root_parameters;
+    root_signature_desc.NumParameters = 0;
+    create_root_signature(device, &root_signature_desc, &context.root_signature);
+    context.pipeline_state = create_compute_pipeline_state(device, context.root_signature,
+            bindless_heap_sm66_sample_dxil);
+
+    texture = create_default_texture2d(device, 4, 1, 1, 2, DXGI_FORMAT_R32_FLOAT,
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    texture_data[0].pData = mip0;
+    texture_data[0].RowPitch = sizeof(mip0);
+    texture_data[0].SlicePitch = sizeof(mip0);
+    texture_data[1].pData = mip1;
+    texture_data[1].RowPitch = sizeof(mip1);
+    texture_data[1].SlicePitch = sizeof(mip1);
+    upload_texture_data(texture, texture_data, ARRAY_SIZE(texture_data), context.queue, context.list);
+    transition_resource_state(context.list, texture, D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    output = create_default_buffer(device, sizeof(expected), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    resource_heap = create_gpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
+    sampler_heap = create_gpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 12);
+    descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    sampler_descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+
+    memset(&srv_desc, 0, sizeof(srv_desc));
+    srv_desc.Format = DXGI_FORMAT_R32_FLOAT;
+    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv_desc.Texture2D.MipLevels = 1;
+    for (i = 0; i < 2; i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(resource_heap);
+        cpu_handle.ptr += (11 + i) * descriptor_size;
+        srv_desc.Texture2D.MostDetailedMip = i;
+        ID3D12Device_CreateShaderResourceView(device, texture, &srv_desc, cpu_handle);
+    }
+
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Format = DXGI_FORMAT_UNKNOWN;
+    uav_desc.Buffer.NumElements = ARRAY_SIZE(expected);
+    uav_desc.Buffer.StructureByteStride = sizeof(uint32_t);
+    cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(resource_heap);
+    cpu_handle.ptr += 14 * descriptor_size;
+    ID3D12Device_CreateUnorderedAccessView(device, output, NULL, &uav_desc, cpu_handle);
+
+    memset(&sampler_desc, 0, sizeof(sampler_desc));
+    sampler_desc.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    sampler_desc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler_desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler_desc.MaxAnisotropy = 1;
+    sampler_desc.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    sampler_desc.MinLOD = 0.0f;
+    sampler_desc.MaxLOD = D3D12_FLOAT32_MAX;
+    for (i = 0; i < 2; i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(sampler_heap);
+        cpu_handle.ptr += i * sampler_descriptor_size;
+        sampler_desc.AddressU = i == 0 ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        ID3D12Device_CreateSampler(device, &sampler_desc, cpu_handle);
+    }
+
+    heaps[0] = resource_heap;
+    heaps[1] = sampler_heap;
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(context.list, ARRAY_SIZE(heaps), heaps);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(context.list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(context.list, context.pipeline_state);
+    ID3D12GraphicsCommandList_Dispatch(context.list, 1, 1, 1);
+
+    transition_resource_state(context.list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_buffer_readback_with_command_list(output, DXGI_FORMAT_R32_UINT, &rb, context.queue, context.list);
+    for (i = 0; i < ARRAY_SIZE(expected); i++)
+    {
+        uint32_t value = get_readback_uint(&rb, i, 0, 0);
+        ok(value == expected[i], "Sample pair %u returned %u, expected %u.\n", i, value, expected[i]);
+    }
+    release_resource_readback(&rb);
+
+    ID3D12DescriptorHeap_Release(sampler_heap);
+    ID3D12DescriptorHeap_Release(resource_heap);
+    ID3D12Resource_Release(output);
+    ID3D12Resource_Release(texture);
+    destroy_test_context(&context);
+}
+#endif
 
 void test_bindless_heap_sm66(void)
 {

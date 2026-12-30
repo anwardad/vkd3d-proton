@@ -9,7 +9,16 @@ jobs:
 
     steps:
     - name: Install dependencies
-      run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm vulkan-icd-loader vulkan-swrast
+      run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm vulkan-icd-loader vulkan-swrast cmake ninja python
+
+    - name: Build pinned DXC and generate bounded sampling shader
+      run: |
+        cd subprojects/dxil-spirv
+        ./checkout_dxc.sh
+        ./build_dxc.sh Release $(nproc)
+        cd ../..
+        subprojects/dxil-spirv/external/dxc-build/bin/dxc -T cs_6_6 -E main -Qstrip_reflect -Qstrip_debug -Vd -Fo /tmp/bindless_heap_sm66_sample.dxil tests/shaders/bindless/bindless_heap_sm66_sample.cs_6_6.hlsl
+        python3 tests/generate_bindless_sample_header.py /tmp/bindless_heap_sm66_sample.dxil tests/shaders/bindless/headers/bindless_heap_sm66_sample.h
 
     - name: Checkout code
       uses: actions/checkout@v7
@@ -49,6 +58,13 @@ jobs:
         export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
         export VKD3D_CONFIG=force_bounded_descriptor_heap
         export VKD3D_TEST_MATCH=bindless_heap_sm66_uav_counter
+        ./build-native-gcc-x64/tests/d3d12
+
+    - name: Run bounded texture and sampler sampling test on Lavapipe
+      run: |
+        export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+        export VKD3D_CONFIG=force_bounded_descriptor_heap
+        export VKD3D_TEST_MATCH=bindless_heap_sm66_texture_sampler
         ./build-native-gcc-x64/tests/d3d12
 
     - name: Build Native Clang x64
