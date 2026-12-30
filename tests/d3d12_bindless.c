@@ -68,7 +68,7 @@ void test_bindless_heap_sm66_uav_counter(void)
 
     resource = create_default_buffer(context.device, D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature, bindless_heap_sm66_uav_counter_dxil);
-    /* In bounded mode, exercise the final four slots, including index 255.
+    /* In bounded mode, exercise the final four slots, including resource slot 14.
      * The normal path keeps the original compact four-entry test heap. */
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
             descriptor_heap_size);
