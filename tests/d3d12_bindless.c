@@ -134,7 +134,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
 {
     static const float mip0[] = { 0.1f, 0.2f, 0.3f, 0.9f };
     static const float mip1[] = { 0.3f, 0.7f };
-    static const uint32_t expected[] = { 900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const uint32_t expected[] = { 900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1 };
     D3D12_SUBRESOURCE_DATA texture_data[2];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
