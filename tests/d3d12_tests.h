@@ -282,6 +282,11 @@ decl_test(test_bindless_bufinfo_sm51);
 decl_test(test_bindless_bufinfo_dxil);
 decl_test(test_bindless_heap_sm66);
 decl_test(test_bindless_heap_sm66_uav_counter);
+#if defined(__has_include)
+# if __has_include("shaders/bindless/headers/bindless_heap_sm66_sample.h")
+decl_test(test_bindless_heap_sm66_texture_sampler);
+# endif
+#endif
 decl_test(test_stencil_export_dxbc);
 decl_test(test_stencil_export_dxil);
 decl_test(test_raytracing);
