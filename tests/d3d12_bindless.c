@@ -134,7 +134,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
 {
     static const float mip0[] = { 0.1f, 0.2f, 0.3f, 0.9f };
     static const float mip1[] = { 0.3f, 0.7f };
-    static const uint32_t expected[] = { 900, 900, 700, 700, 100, 100, 300, 300 };
+    static const uint32_t expected[] = { 900, 900, 1000, 700, 700, 0, 100, 100, 0, 300, 300, 0 };
     D3D12_SUBRESOURCE_DATA texture_data[2];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
@@ -222,19 +222,22 @@ void test_bindless_heap_sm66_texture_sampler(void)
     ID3D12Device_CreateUnorderedAccessView(device, output, NULL, &uav_desc, cpu_handle);
 
     memset(&sampler_desc, 0, sizeof(sampler_desc));
-    sampler_desc.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
     sampler_desc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler_desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler_desc.MaxAnisotropy = 1;
-    sampler_desc.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     sampler_desc.MinLOD = 0.0f;
     sampler_desc.MaxLOD = D3D12_FLOAT32_MAX;
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < 4; i++)
     {
         cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(sampler_heap);
         cpu_handle.ptr += i * sampler_descriptor_size;
-        sampler_desc.AddressU = i == 0 ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        sampler_desc.Filter = i < 2 ? D3D12_FILTER_MIN_MAG_MIP_POINT :
+                D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+        sampler_desc.ComparisonFunc = i < 2 ? D3D12_COMPARISON_FUNC_ALWAYS :
+                D3D12_COMPARISON_FUNC_EQUAL;
+        sampler_desc.AddressU = (i & 1) == 0 ?
+                D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         ID3D12Device_CreateSampler(device, &sampler_desc, cpu_handle);
     }
 
@@ -251,7 +254,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     for (i = 0; i < ARRAY_SIZE(expected); i++)
     {
         uint32_t value = get_readback_uint(&rb, i, 0, 0);
-        ok(value == expected[i], "Sample pair %u returned %u, expected %u.\n", i, value, expected[i]);
+        ok(value == expected[i], "Sampling result %u returned %u, expected %u.\n", i, value, expected[i]);
     }
     release_resource_readback(&rb);
 
