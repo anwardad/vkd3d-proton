@@ -1,8 +1,7 @@
-RWStructuredBuffer<uint> output = ResourceDescriptorHeap[14];
-
 [numthreads(4, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
+    RWStructuredBuffer<uint> output = ResourceDescriptorHeap[14];
     uint texture_index = 11 + (id.x & 1);
     uint sampler_index = id.x >> 1;
     Texture2D<float> texture = ResourceDescriptorHeap[NonUniformResourceIndex(texture_index)];

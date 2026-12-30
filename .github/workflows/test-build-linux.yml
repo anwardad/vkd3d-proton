@@ -11,6 +11,11 @@ jobs:
     - name: Install dependencies
       run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm vulkan-icd-loader vulkan-swrast cmake ninja python
 
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
     - name: Build pinned DXC and generate bounded sampling shader
       run: |
         cd subprojects/dxil-spirv
@@ -19,11 +24,6 @@ jobs:
         cd ../..
         subprojects/dxil-spirv/external/dxc-build/bin/dxc -T cs_6_6 -E main -Qstrip_reflect -Qstrip_debug -Vd -Fo /tmp/bindless_heap_sm66_sample.dxil tests/shaders/bindless/bindless_heap_sm66_sample.cs_6_6.hlsl
         python3 tests/generate_bindless_sample_header.py /tmp/bindless_heap_sm66_sample.dxil tests/shaders/bindless/headers/bindless_heap_sm66_sample.h
-
-    - name: Checkout code
-      uses: actions/checkout@v7
-      with:
-        submodules: recursive
 
     - name: Setup problem matcher
       uses: misyltoad/gcc-problem-matcher@v3

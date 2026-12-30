@@ -41,7 +41,6 @@ void test_bindless_heap_sm66_uav_counter(void)
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
-    D3D12_ROOT_PARAMETER root_parameters[1];
     ID3D12DescriptorHeap *heap;
     struct test_context context;
     ID3D12Resource *resource;
@@ -171,7 +170,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     root_signature_desc.Flags =
             D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
             D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
-    root_signature_desc.pParameters = root_parameters;
+    root_signature_desc.pParameters = NULL;
     root_signature_desc.NumParameters = 0;
     create_root_signature(device, &root_signature_desc, &context.root_signature);
     context.pipeline_state = create_compute_pipeline_state(device, context.root_signature,
@@ -186,6 +185,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     texture_data[1].RowPitch = sizeof(mip1);
     texture_data[1].SlicePitch = sizeof(mip1);
     upload_texture_data(texture, texture_data, ARRAY_SIZE(texture_data), context.queue, context.list);
+    reset_command_list(context.list, context.allocator);
     transition_resource_state(context.list, texture, D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
