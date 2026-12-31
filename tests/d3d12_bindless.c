@@ -135,12 +135,15 @@ void test_bindless_heap_sm66_texture_sampler(void)
     static const float mip0[] = { 0.1f, 0.2f, 0.3f, 0.9f };
     static const float mip1[] = { 0.3f, 0.7f };
     static const uint32_t initial_uav_data[] = { 10, 10, 10, 10, 10, 10, 10, 10 };
+    static const uint32_t initial_raw_data[2][16] = {
+        { 100, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10, 10, 0, 0, 0, 0 },
+        { 200, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10, 10, 0, 0, 0, 0 },
+    };
     static const uint32_t expected[] = {
-        900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1,
-        10, 700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2,
-        1, 10, 100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100,
-        4, 1, 10, 300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        300, 2, 1, 10
+        900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 10, 100, 10,
+        700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 10, 200, 10,
+        100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 10, 100, 10,
+        300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 10, 200, 10,
     };
     D3D12_SUBRESOURCE_DATA texture_data[2];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
@@ -152,7 +155,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
     ID3D12DescriptorHeap *resource_heap, *sampler_heap, *dsv_heap;
     ID3D12DescriptorHeap *heaps[2];
-    ID3D12Resource *texture, *depth_texture, *output, *uav_textures[2];
+    ID3D12Resource *texture, *depth_texture, *output, *uav_textures[2], *raw_buffers[2];
     struct resource_readback rb;
     struct test_context context;
     ID3D12Device *device;
@@ -204,10 +207,21 @@ void test_bindless_heap_sm66_texture_sampler(void)
         upload_texture_data(uav_textures[i], texture_data, 1, context.queue, context.list);
         reset_command_list(context.list, context.allocator);
     }
+    for (i = 0; i < ARRAY_SIZE(raw_buffers); i++)
+    {
+        raw_buffers[i] = create_default_buffer(device, sizeof(initial_raw_data[i]),
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+        upload_buffer_data(raw_buffers[i], 0, sizeof(initial_raw_data[i]), initial_raw_data[i],
+                context.queue, context.list);
+        reset_command_list(context.list, context.allocator);
+    }
     transition_resource_state(context.list, texture, D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
         transition_resource_state(context.list, uav_textures[i], D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    for (i = 0; i < ARRAY_SIZE(raw_buffers); i++)
+        transition_resource_state(context.list, raw_buffers[i], D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     depth_texture = create_default_texture2d(device, 4, 1, 1, 2, DXGI_FORMAT_R32_TYPELESS,
@@ -274,6 +288,18 @@ void test_bindless_heap_sm66_texture_sampler(void)
 
     memset(&uav_desc, 0, sizeof(uav_desc));
     uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav_desc.Buffer.NumElements = ARRAY_SIZE(initial_raw_data[0]);
+    uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+    for (i = 0; i < ARRAY_SIZE(raw_buffers); i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(resource_heap);
+        cpu_handle.ptr += (5 + i) * descriptor_size;
+        ID3D12Device_CreateUnorderedAccessView(device, raw_buffers[i], NULL, &uav_desc, cpu_handle);
+    }
+
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
     uav_desc.Format = DXGI_FORMAT_UNKNOWN;
     uav_desc.Buffer.NumElements = ARRAY_SIZE(expected);
     uav_desc.Buffer.StructureByteStride = sizeof(uint32_t);
@@ -313,6 +339,9 @@ void test_bindless_heap_sm66_texture_sampler(void)
     for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
         transition_resource_state(context.list, uav_textures[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (i = 0; i < ARRAY_SIZE(raw_buffers); i++)
+        transition_resource_state(context.list, raw_buffers[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COPY_SOURCE);
     get_buffer_readback_with_command_list(output, DXGI_FORMAT_R32_UINT, &rb, context.queue, context.list);
     for (i = 0; i < ARRAY_SIZE(expected); i++)
     {
@@ -320,6 +349,28 @@ void test_bindless_heap_sm66_texture_sampler(void)
         ok(value == expected[i], "Sampling result %u returned %u, expected %u.\n", i, value, expected[i]);
     }
     release_resource_readback(&rb);
+
+    for (i = 0; i < ARRAY_SIZE(raw_buffers); i++)
+    {
+        reset_command_list(context.list, context.allocator);
+        get_buffer_readback_with_command_list(raw_buffers[i], DXGI_FORMAT_R32_UINT,
+                &rb, context.queue, context.list);
+        for (j = 0; j < ARRAY_SIZE(initial_raw_data[0]); j++)
+        {
+            uint32_t value = get_readback_uint(&rb, j, 0, 0);
+            uint32_t expected_value = 0;
+            if (j == 0)
+                expected_value = initial_raw_data[i][0];
+            else if (j >= 1 && j <= 4 && ((j - 1) & 1) == i)
+                expected_value = 500 + j - 1;
+            else if (j >= 8 && j <= 11)
+                expected_value = ((j - 8) & 1) == i ? 11 : 10;
+            ok(value == expected_value,
+                    "Raw UAV buffer %u word %u returned %u, expected %u.\\n",
+                    i, j, value, expected_value);
+        }
+        release_resource_readback(&rb);
+    }
 
     for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
     {
@@ -346,6 +397,8 @@ void test_bindless_heap_sm66_texture_sampler(void)
     ID3D12Resource_Release(output);
     for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
         ID3D12Resource_Release(uav_textures[i]);
+    for (i = 0; i < ARRAY_SIZE(raw_buffers); i++)
+        ID3D12Resource_Release(raw_buffers[i]);
     ID3D12Resource_Release(depth_texture);
     ID3D12Resource_Release(texture);
     destroy_test_context(&context);
