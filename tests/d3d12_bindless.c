@@ -143,11 +143,15 @@ void test_bindless_heap_sm66_texture_sampler(void)
         { 300, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10, 10, 0, 0, 0, 0 },
         { 400, 0, 0, 0, 0, 0, 0, 0, 10, 10, 10, 10, 0, 0, 0, 0 },
     };
+    static const uint32_t initial_structured_srv_data[2][16] = {
+        { 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 515, 516 },
+        { 701, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 714, 715, 716 },
+    };
     static const uint32_t expected[] = {
-        900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 10, 100, 10, 300, 10,
-        700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 10, 200, 10, 400, 10,
-        100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 10, 100, 10, 300, 10,
-        300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 10, 200, 10, 400, 10,
+        900, 900, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 10, 100, 10, 300, 10, 501, 505,
+        700, 700, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 10, 200, 10, 400, 10, 701, 706,
+        100, 100, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 100, 4, 1, 10, 100, 10, 300, 10, 501, 507,
+        300, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 2, 1, 10, 200, 10, 400, 10, 701, 708,
     };
     D3D12_SUBRESOURCE_DATA texture_data[2];
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
@@ -160,7 +164,7 @@ void test_bindless_heap_sm66_texture_sampler(void)
     ID3D12DescriptorHeap *resource_heap, *sampler_heap, *dsv_heap;
     ID3D12DescriptorHeap *heaps[2];
     ID3D12Resource *texture, *depth_texture, *output, *uav_textures[2], *raw_buffers[2];
-    ID3D12Resource *structured_buffers[2];
+    ID3D12Resource *structured_buffers[2], *structured_srvs[2];
     struct resource_readback rb;
     struct test_context context;
     ID3D12Device *device;
@@ -228,8 +232,19 @@ void test_bindless_heap_sm66_texture_sampler(void)
                 initial_structured_data[i], context.queue, context.list);
         reset_command_list(context.list, context.allocator);
     }
+    for (i = 0; i < ARRAY_SIZE(structured_srvs); i++)
+    {
+        structured_srvs[i] = create_default_buffer(device, sizeof(initial_structured_srv_data[i]),
+                D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        upload_buffer_data(structured_srvs[i], 0, sizeof(initial_structured_srv_data[i]),
+                initial_structured_srv_data[i], context.queue, context.list);
+        reset_command_list(context.list, context.allocator);
+    }
     transition_resource_state(context.list, texture, D3D12_RESOURCE_STATE_COPY_DEST,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    for (i = 0; i < ARRAY_SIZE(structured_srvs); i++)
+        transition_resource_state(context.list, structured_srvs[i], D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for (i = 0; i < ARRAY_SIZE(uav_textures); i++)
         transition_resource_state(context.list, uav_textures[i], D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -270,6 +285,19 @@ void test_bindless_heap_sm66_texture_sampler(void)
             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
 
     memset(&srv_desc, 0, sizeof(srv_desc));
+    srv_desc.Format = DXGI_FORMAT_UNKNOWN;
+    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv_desc.Buffer.FirstElement = 0;
+    srv_desc.Buffer.NumElements = ARRAY_SIZE(initial_structured_srv_data[0]);
+    srv_desc.Buffer.StructureByteStride = sizeof(uint32_t);
+    for (i = 0; i < ARRAY_SIZE(structured_srvs); i++)
+    {
+        cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(resource_heap);
+        cpu_handle.ptr += i * descriptor_size;
+        ID3D12Device_CreateShaderResourceView(device, structured_srvs[i], &srv_desc, cpu_handle);
+    }
+
     srv_desc.Format = DXGI_FORMAT_R32_FLOAT;
     srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -454,6 +482,8 @@ void test_bindless_heap_sm66_texture_sampler(void)
         ID3D12Resource_Release(raw_buffers[i]);
     for (i = 0; i < ARRAY_SIZE(structured_buffers); i++)
         ID3D12Resource_Release(structured_buffers[i]);
+    for (i = 0; i < ARRAY_SIZE(structured_srvs); i++)
+        ID3D12Resource_Release(structured_srvs[i]);
     ID3D12Resource_Release(depth_texture);
     ID3D12Resource_Release(texture);
     destroy_test_context(&context);
