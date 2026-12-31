@@ -36,6 +36,13 @@
 # endif
 #endif
 
+#if defined(__has_include)
+# if __has_include("shaders/bindless/headers/bindless_heap_sm66_nonuniform_cbv.h")
+#  include "shaders/bindless/headers/bindless_heap_sm66_nonuniform_cbv.h"
+#  define VKD3D_HAVE_BOUNDED_SM66_NONUNIFORM_CBV_SHADER
+# endif
+#endif
+
 static bool bounded_descriptor_heap_mode_enabled(void)
 {
     const char *config = getenv("VKD3D_CONFIG");
@@ -249,6 +256,111 @@ void test_bindless_heap_sm66_nonuniform_uav_counter(void)
     destroy_test_context(&context);
 #else
     skip("Bounded non-uniform UAV counter shader was not generated.\n");
+#endif
+}
+
+
+void test_bindless_heap_sm66_nonuniform_cbv(void)
+{
+#ifdef VKD3D_HAVE_BOUNDED_SM66_NONUNIFORM_CBV_SHADER
+    static const uint32_t expected[] = { 101, 202, 303, 404 };
+    uint32_t cbv_data[4][D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT / sizeof(uint32_t)] = { 0 };
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    D3D12_CONSTANT_BUFFER_VIEW_DESC cbv_desc;
+    ID3D12DescriptorHeap *heap;
+    struct test_context context;
+    ID3D12Resource *cbv_buffer, *output;
+    struct resource_readback rb;
+    unsigned int i, descriptor_size;
+    HRESULT hr;
+
+    if (!init_compute_test_context(&context))
+        return;
+
+    {
+        D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
+        shader_model.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+        hr = ID3D12Device_CheckFeatureSupport(context.device, D3D12_FEATURE_SHADER_MODEL,
+                &shader_model, sizeof(shader_model));
+        if (FAILED(hr) || shader_model.HighestShaderModel < D3D_SHADER_MODEL_6_6)
+        {
+            skip("Shader model 6.6 not supported by device.\\n");
+            destroy_test_context(&context);
+            return;
+        }
+    }
+
+    cbv_data[0][0] = expected[0];
+    cbv_data[1][0] = expected[1];
+    cbv_data[2][0] = expected[2];
+    cbv_data[3][0] = expected[3];
+
+    memset(&root_signature_desc, 0, sizeof(root_signature_desc));
+    root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+    root_signature_desc.pParameters = NULL;
+    root_signature_desc.NumParameters = 0;
+    create_root_signature(context.device, &root_signature_desc, &context.root_signature);
+
+    cbv_buffer = create_default_buffer(context.device, sizeof(cbv_data), D3D12_RESOURCE_FLAG_NONE,
+            D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(cbv_buffer, 0, sizeof(cbv_data), cbv_data, context.queue, context.list);
+    reset_command_list(context.list, context.allocator);
+    transition_resource_state(context.list, cbv_buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+
+    output = create_default_buffer(context.device, sizeof(expected), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
+            bindless_heap_sm66_nonuniform_cbv_dxil);
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
+    descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(context.device,
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    memset(&cbv_desc, 0, sizeof(cbv_desc));
+    cbv_desc.SizeInBytes = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+    for (i = 0; i < 4; i++)
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE handle = get_cpu_descriptor_handle(&context, heap,
+                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 11 + i);
+        cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
+                i * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+        ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
+    }
+
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Format = DXGI_FORMAT_UNKNOWN;
+    uav_desc.Buffer.FirstElement = 0;
+    uav_desc.Buffer.NumElements = ARRAY_SIZE(expected);
+    uav_desc.Buffer.StructureByteStride = sizeof(uint32_t);
+    ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
+            get_cpu_descriptor_handle(&context, heap, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 10));
+
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(context.list, 1, &heap);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(context.list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(context.list, context.pipeline_state);
+    ID3D12GraphicsCommandList_Dispatch(context.list, 1, 1, 1);
+
+    transition_resource_state(context.list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_buffer_readback_with_command_list(output, DXGI_FORMAT_UNKNOWN, &rb, context.queue, context.list);
+
+    for (i = 0; i < ARRAY_SIZE(expected); i++)
+    {
+        uint32_t value = get_readback_uint(&rb, i, 0, 0);
+        ok(value == expected[i], "Divergent CBV descriptor %u: expected %u, got %u.\\n",
+                i, expected[i], value);
+    }
+
+    release_resource_readback(&rb);
+    ID3D12Resource_Release(output);
+    ID3D12Resource_Release(cbv_buffer);
+    ID3D12DescriptorHeap_Release(heap);
+    destroy_test_context(&context);
+#else
+    skip("Bounded non-uniform CBV shader was not generated.\\n");
 #endif
 }
 
