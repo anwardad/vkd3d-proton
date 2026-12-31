@@ -11,6 +11,8 @@ void main(uint3 id : SV_DispatchThreadID)
             ResourceDescriptorHeap[NonUniformResourceIndex(7 + (id.x & 1))];
     RWByteAddressBuffer raw_uav =
             ResourceDescriptorHeap[NonUniformResourceIndex(5 + (id.x & 1))];
+    RWStructuredBuffer<uint> structured_uav =
+            ResourceDescriptorHeap[NonUniformResourceIndex(3 + (id.x & 1))];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(sampler_index)];
     SamplerComparisonState comparison_sampler =
             SamplerDescriptorHeap[NonUniformResourceIndex(2 + sampler_index)];
@@ -30,25 +32,31 @@ void main(uint3 id : SV_DispatchThreadID)
     texture.GetDimensions(width, height);
     uint raw_value = raw_uav.Load(0);
     uint raw_previous;
+    uint structured_value = structured_uav[0];
+    uint structured_previous;
     raw_uav.Store(4 + id.x * 4, 500 + id.x);
     raw_uav.InterlockedAdd(32 + id.x * 4, 1, raw_previous);
+    structured_uav[4 + id.x] = 600 + id.x;
+    InterlockedAdd(structured_uav[8 + id.x], 1, structured_previous);
     uav_texture[uint2(id.x, 0)] = 40 + id.x;
     InterlockedAdd(uav_texture[uint2(id.x + 4, 0)], 1, previous);
-    output[id.x * 17] = (uint)(value_level * 1000.0 + 0.5);
-    output[id.x * 17 + 1] = (uint)(value_grad * 1000.0 + 0.5);
-    output[id.x * 17 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
-    output[id.x * 17 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
-    output[id.x * 17 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
-    output[id.x * 17 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
-    output[id.x * 17 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
-    output[id.x * 17 + 7] = (uint)(value_cmp * 1000.0 + 0.5);
-    output[id.x * 17 + 8] = (uint)(value_cmp_level_zero * 1000.0 + 0.5);
-    output[id.x * 17 + 9] = (uint)(value_cmp_level * 1000.0 + 0.5);
-    output[id.x * 17 + 10] = (uint)(value_cmp_bias * 1000.0 + 0.5);
-    output[id.x * 17 + 11] = (uint)(value_load * 1000.0 + 0.5);
-    output[id.x * 17 + 12] = width;
-    output[id.x * 17 + 13] = height;
-    output[id.x * 17 + 14] = previous;
-    output[id.x * 17 + 15] = raw_value;
-    output[id.x * 17 + 16] = raw_previous;
+    output[id.x * 19] = (uint)(value_level * 1000.0 + 0.5);
+    output[id.x * 19 + 1] = (uint)(value_grad * 1000.0 + 0.5);
+    output[id.x * 19 + 2] = (uint)(value_cmp_grad * 1000.0 + 0.5);
+    output[id.x * 19 + 3] = (uint)(value_gather_cmp.x * 1000.0 + 0.5);
+    output[id.x * 19 + 4] = (uint)(value_gather_cmp.y * 1000.0 + 0.5);
+    output[id.x * 19 + 5] = (uint)(value_gather_cmp.z * 1000.0 + 0.5);
+    output[id.x * 19 + 6] = (uint)(value_gather_cmp.w * 1000.0 + 0.5);
+    output[id.x * 19 + 7] = (uint)(value_cmp * 1000.0 + 0.5);
+    output[id.x * 19 + 8] = (uint)(value_cmp_level_zero * 1000.0 + 0.5);
+    output[id.x * 19 + 9] = (uint)(value_cmp_level * 1000.0 + 0.5);
+    output[id.x * 19 + 10] = (uint)(value_cmp_bias * 1000.0 + 0.5);
+    output[id.x * 19 + 11] = (uint)(value_load * 1000.0 + 0.5);
+    output[id.x * 19 + 12] = width;
+    output[id.x * 19 + 13] = height;
+    output[id.x * 19 + 14] = previous;
+    output[id.x * 19 + 15] = raw_value;
+    output[id.x * 19 + 16] = raw_previous;
+    output[id.x * 19 + 17] = structured_value;
+    output[id.x * 19 + 18] = structured_previous;
 }
