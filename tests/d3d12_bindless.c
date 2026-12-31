@@ -272,7 +272,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     struct test_context context;
     ID3D12Resource *cbv_buffer, *output;
     struct resource_readback rb;
-    unsigned int i, descriptor_size;
+    unsigned int i;
     HRESULT hr;
 
     if (!init_compute_test_context(&context))
@@ -315,9 +315,6 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             bindless_heap_sm66_nonuniform_cbv_dxil);
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
-    descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(context.device,
-            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-
     memset(&cbv_desc, 0, sizeof(cbv_desc));
     cbv_desc.SizeInBytes = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     for (i = 0; i < 4; i++)
