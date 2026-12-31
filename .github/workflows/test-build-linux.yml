@@ -85,6 +85,13 @@ jobs:
         export VKD3D_TEST_MATCH=bindless_heap_sm66_nonuniform_cbv
         ./build-native-gcc-x64/tests/d3d12
 
+    - name: Run bounded root CBV and UAV placed-resource test on Lavapipe
+      run: |
+        export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+        export VKD3D_CONFIG=force_bounded_descriptor_heap
+        export VKD3D_TEST_MATCH=map_placed_resources
+        ./build-native-gcc-x64/tests/d3d12
+
     - name: Build Native Clang x64
       run: |
         export CC="clang"
