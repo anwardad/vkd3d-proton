@@ -319,8 +319,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     cbv_desc.SizeInBytes = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     for (i = 0; i < 4; i++)
     {
-        D3D12_CPU_DESCRIPTOR_HANDLE handle = get_cpu_descriptor_handle(&context, heap,
-                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 11 + i);
+        D3D12_CPU_DESCRIPTOR_HANDLE handle = get_cpu_descriptor_handle(&context, heap, 11 + i);
         cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
                 i * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
         ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
@@ -333,7 +332,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     uav_desc.Buffer.NumElements = ARRAY_SIZE(expected);
     uav_desc.Buffer.StructureByteStride = sizeof(uint32_t);
     ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
-            get_cpu_descriptor_handle(&context, heap, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 10));
+            get_cpu_descriptor_handle(&context, heap, 10));
 
     ID3D12GraphicsCommandList_SetDescriptorHeaps(context.list, 1, &heap);
     ID3D12GraphicsCommandList_SetComputeRootSignature(context.list, context.root_signature);
