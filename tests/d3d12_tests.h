@@ -285,6 +285,7 @@ decl_test(test_bindless_heap_sm66_uav_counter);
 decl_test(test_bindless_heap_sm66_nonuniform_uav_counter);
 decl_test(test_bindless_heap_sm66_nonuniform_cbv);
 decl_test(test_bindless_heap_sm66_nonuniform_structured_buffer_rw);
+decl_test(test_bindless_heap_sm66_nonuniform_typed_buffer_rw);
 decl_test(test_bindless_heap_sm66_root_srv);
 #if defined(__has_include)
 # if __has_include("shaders/bindless/headers/bindless_heap_sm66_sample.h")
