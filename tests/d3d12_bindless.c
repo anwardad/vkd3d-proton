@@ -314,7 +314,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
 
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             bindless_heap_sm66_nonuniform_cbv_dxil);
-    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 32);
     memset(&cbv_desc, 0, sizeof(cbv_desc));
     cbv_desc.SizeInBytes = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     for (i = 0; i < 4; i++)
@@ -322,6 +322,17 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
         D3D12_CPU_DESCRIPTOR_HANDLE handle = get_cpu_descriptor_handle(&context, heap, 11 + i);
         cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
                 i * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+        ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
+    }
+
+    /* The logical D3D12 heap is larger than the hardware's fixed Vulkan descriptor
+     * array. Writes beyond the bounded window must not touch its Vulkan descriptors
+     * or the shorter auxiliary metadata arrays. */
+    for (i = 0; i < 4; i++)
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE handle = get_cpu_descriptor_handle(&context, heap, 20 + i);
+        cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
+                ((i + 1) & 3) * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
         ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
     }
 

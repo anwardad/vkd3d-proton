@@ -5045,6 +5045,56 @@ void vkd3d_view_decref(struct vkd3d_view *view, struct d3d12_device *device)
         vkd3d_view_destroy(view, device);
 }
 
+static unsigned int d3d12_descriptor_heap_bounded_count(const struct d3d12_descriptor_heap *heap)
+{
+    unsigned int count = heap->desc.NumDescriptors;
+
+    if (!(heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
+            !(heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
+        return count;
+
+    if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+        return min(count, VKD3D_BOUNDED_DESCRIPTOR_COUNT);
+    if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+        return min(count, VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT);
+
+    return count;
+}
+
+static bool d3d12_desc_split_is_in_bounded_window(const struct d3d12_desc_split *desc)
+{
+    unsigned int count = d3d12_descriptor_heap_bounded_count(desc->heap);
+
+    if (desc->offset < count)
+        return true;
+
+    if ((desc->heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            (desc->heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
+        WARN("Ignoring shader-visible descriptor write at index %u; bounded window has %u entries.\\n",
+                desc->offset, count);
+    else
+        WARN("Ignoring descriptor access at invalid heap index %u (heap size %u).\\n",
+                desc->offset, count);
+
+    return false;
+}
+
+static unsigned int d3d12_desc_clamp_copy_count(const struct d3d12_desc_split *dst,
+        const struct d3d12_desc_split *src, unsigned int count)
+{
+    unsigned int dst_count = d3d12_descriptor_heap_bounded_count(dst->heap);
+    unsigned int src_count = d3d12_descriptor_heap_bounded_count(src->heap);
+    unsigned int dst_remaining = dst->offset < dst_count ? dst_count - dst->offset : 0;
+    unsigned int src_remaining = src->offset < src_count ? src_count - src->offset : 0;
+    unsigned int clamped_count = min(count, min(dst_remaining, src_remaining));
+
+    if (clamped_count != count)
+        WARN("Clamping descriptor copy from %u to %u entries to stay within bounded descriptor windows.\\n",
+                count, clamped_count);
+
+    return clamped_count;
+}
+
 void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descriptor_va_t src_va,
         struct d3d12_device *device)
 {
@@ -5060,6 +5110,10 @@ void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descript
 
     src = d3d12_desc_decode_va(src_va);
     dst = d3d12_desc_decode_va(dst_va);
+
+    if (!d3d12_desc_split_is_in_bounded_window(&src) ||
+            !d3d12_desc_split_is_in_bounded_window(&dst))
+        return;
 
     flags = src.view->info.flags;
     set_mask = src.types->set_info_mask;
@@ -5162,6 +5216,9 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
 
     src = d3d12_desc_decode_va(src_va);
     dst = d3d12_desc_decode_va(dst_va);
+    count = d3d12_desc_clamp_copy_count(&dst, &src, count);
+    if (!count)
+        return;
 
     for (i = 0; i < count; i++)
         set_info_mask |= src.types[i].set_info_mask;
@@ -5219,6 +5276,15 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
 void d3d12_desc_copy(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descriptor_va_t src_va,
         unsigned int count, D3D12_DESCRIPTOR_HEAP_TYPE heap_type, struct d3d12_device *device)
 {
+    if (!d3d12_device_use_embedded_mutable_descriptors(device))
+    {
+        struct d3d12_desc_split dst = d3d12_desc_decode_va(dst_va);
+        struct d3d12_desc_split src = d3d12_desc_decode_va(src_va);
+        count = d3d12_desc_clamp_copy_count(&dst, &src, count);
+        if (!count)
+            return;
+    }
+
 #ifdef VKD3D_ENABLE_DESCRIPTOR_QA
     if (!d3d12_device_use_embedded_mutable_descriptors(device))
     {
@@ -5992,6 +6058,8 @@ static void d3d12_descriptor_heap_write_null_descriptor_template(vkd3d_cpu_descr
     uint8_t *dst;
 
     desc = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&desc))
+        return;
 
     null_descriptor_template = &desc.heap->null_descriptor_template;
 
@@ -6207,6 +6275,8 @@ void d3d12_desc_create_cbv(vkd3d_cpu_descriptor_va_t desc_va,
     }
 
     d = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&d))
+        return;
 
     info_index = vkd3d_bindless_state_find_set_info_index_fast(device,
             VKD3D_BINDLESS_STATE_INFO_INDEX_MUTABLE_SPLIT_RAW,
@@ -6734,6 +6804,8 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
     }
 
     d = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&d))
+        return;
 
     if (desc->ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE)
     {
@@ -7315,6 +7387,8 @@ static void vkd3d_create_texture_srv(vkd3d_cpu_descriptor_va_t desc_va,
     }
 
     d = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&d))
+        return;
 
     view = vkd3d_create_texture_srv_view(device, resource, desc);
 
@@ -7877,6 +7951,8 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
     }
 
     d = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&d))
+        return;
 
     /* Handle UAV itself */
     d.types->set_info_mask = 0;
@@ -8244,6 +8320,8 @@ static void vkd3d_create_texture_uav(vkd3d_cpu_descriptor_va_t desc_va,
     }
 
     d = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&d))
+        return;
 
     view = vkd3d_create_texture_uav_view(device, resource, desc);
 
@@ -8833,6 +8911,8 @@ void d3d12_desc_create_sampler(vkd3d_cpu_descriptor_va_t desc_va,
     }
 
     d = d3d12_desc_decode_va(desc_va);
+    if (!d3d12_desc_split_is_in_bounded_window(&d))
+        return;
 
     key.view_type = VKD3D_VIEW_TYPE_SAMPLER;
     key.u.sampler = *desc;
