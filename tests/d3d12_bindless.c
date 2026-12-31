@@ -136,7 +136,6 @@ void test_bindless_heap_sm66_uav_counter(void)
 }
 
 
-
 void test_bindless_heap_sm66_nonuniform_uav_counter(void)
 {
 #ifdef VKD3D_HAVE_BOUNDED_SM66_NONUNIFORM_COUNTER_SHADER
@@ -164,7 +163,7 @@ void test_bindless_heap_sm66_nonuniform_uav_counter(void)
             &shader_model, sizeof(shader_model));
     if (FAILED(hr) || shader_model.HighestShaderModel < D3D_SHADER_MODEL_6_6)
     {
-        skip("Shader model 6.6 not supported by device.\\n");
+        skip("Shader model 6.6 not supported by device.\n");
         destroy_test_context(&context);
         return;
     }
@@ -239,9 +238,9 @@ void test_bindless_heap_sm66_nonuniform_uav_counter(void)
         uint32_t counter_value = get_readback_uint(&rb,
                 i * D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT / sizeof(uint32_t), 0, 0);
         ok(uav_value == expected_data_value,
-                "Structured UAV %u value, expected %u, got %u.\\n", i, expected_data_value, uav_value);
+                "Structured UAV %u value, expected %u, got %u.\n", i, expected_data_value, uav_value);
         ok(counter_value == 0,
-                "Structured UAV %u counter, expected 0 after decrements, got %u.\\n", i, counter_value);
+                "Structured UAV %u counter, expected 0 after decrements, got %u.\n", i, counter_value);
     }
 
     release_resource_readback(&rb);
@@ -249,7 +248,7 @@ void test_bindless_heap_sm66_nonuniform_uav_counter(void)
     ID3D12Resource_Release(resource);
     destroy_test_context(&context);
 #else
-    skip("Bounded non-uniform UAV counter shader was not generated.\\n");
+    skip("Bounded non-uniform UAV counter shader was not generated.\n");
 #endif
 }
 
