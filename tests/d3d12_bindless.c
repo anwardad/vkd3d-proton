@@ -451,7 +451,7 @@ void test_bindless_heap_sm66_nonuniform_structured_buffer_rw(void)
         transition_resource_state(context.list, destinations[i], D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-    /* Slots 9-12 deliberately place both divergent SRV/UAV pairs near the
+    /* Slots 11-14 deliberately place both divergent SRV/UAV pairs near the
      * upper end of the 15-entry legacy Vulkan descriptor window. */
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
     memset(&srv_desc, 0, sizeof(srv_desc));
@@ -470,9 +470,9 @@ void test_bindless_heap_sm66_nonuniform_structured_buffer_rw(void)
     for (i = 0; i < ARRAY_SIZE(sources); i++)
     {
         ID3D12Device_CreateShaderResourceView(context.device, sources[i], &srv_desc,
-                get_cpu_descriptor_handle(&context, heap, 9 + i));
-        ID3D12Device_CreateUnorderedAccessView(context.device, destinations[i], NULL, &uav_desc,
                 get_cpu_descriptor_handle(&context, heap, 11 + i));
+        ID3D12Device_CreateUnorderedAccessView(context.device, destinations[i], NULL, &uav_desc,
+                get_cpu_descriptor_handle(&context, heap, 13 + i));
     }
 
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
