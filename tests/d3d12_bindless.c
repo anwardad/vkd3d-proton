@@ -398,10 +398,12 @@ void test_bindless_heap_sm66_root_srv(void)
     static const uint32_t initial_value = 0x12345678;
     static const uint32_t expected_value = initial_value + 1;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
-    D3D12_ROOT_PARAMETER root_parameters[2];
+    D3D12_ROOT_PARAMETER root_parameters[32];
+    D3D12_STATIC_SAMPLER_DESC static_samplers[4];
     struct resource_readback rb;
     struct test_context context;
     ID3D12Resource *input, *output;
+    unsigned int i;
     HRESULT hr;
 
     if (!init_compute_test_context(&context))
@@ -415,9 +417,16 @@ void test_bindless_heap_sm66_root_srv(void)
 
     memset(&root_signature_desc, 0, sizeof(root_signature_desc));
     memset(root_parameters, 0, sizeof(root_parameters));
+    memset(static_samplers, 0, sizeof(static_samplers));
     root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
     root_signature_desc.pParameters = root_parameters;
     root_signature_desc.NumParameters = ARRAY_SIZE(root_parameters);
+    root_signature_desc.NumStaticSamplers = ARRAY_SIZE(static_samplers);
+    root_signature_desc.pStaticSamplers = static_samplers;
+
+    /* Two root buffer descriptors plus 30 unused CBVs consume the full
+     * 64-DWORD D3D12 root-signature budget. The pipeline layout must fit
+     * these 32 SSBO root descriptors alongside the bounded bindless arrays. */
     root_parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     root_parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     root_parameters[0].Descriptor.ShaderRegister = 0;
@@ -426,8 +435,39 @@ void test_bindless_heap_sm66_root_srv(void)
     root_parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     root_parameters[1].Descriptor.ShaderRegister = 0;
     root_parameters[1].Descriptor.RegisterSpace = 0;
+    for (i = 2; i < ARRAY_SIZE(root_parameters); ++i)
+    {
+        root_parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        root_parameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        root_parameters[i].Descriptor.ShaderRegister = i - 2;
+        root_parameters[i].Descriptor.RegisterSpace = 0;
+    }
+
+    /* The bounded sampler array occupies 12 slots; static samplers use the
+     * remaining four slots from HD 4000's 16-sampler per-stage limit. */
+    for (i = 0; i < ARRAY_SIZE(static_samplers); ++i)
+    {
+        static_samplers[i].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+        static_samplers[i].AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        static_samplers[i].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        static_samplers[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        static_samplers[i].MaxAnisotropy = 1;
+        static_samplers[i].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        static_samplers[i].BorderColor = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
+        static_samplers[i].MinLOD = 0.0f;
+        static_samplers[i].MaxLOD = D3D12_FLOAT32_MAX;
+        static_samplers[i].ShaderRegister = i;
+        static_samplers[i].RegisterSpace = 0;
+        static_samplers[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
+
     hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
-    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\\n", (int)hr);
+    ok(SUCCEEDED(hr), "Failed to create 64-DWORD root signature with four static samplers, hr %#x.\\n", (int)hr);
+    if (FAILED(hr))
+    {
+        destroy_test_context(&context);
+        return;
+    }
 
     input = create_default_buffer(context.device, sizeof(initial_value), D3D12_RESOURCE_FLAG_NONE,
             D3D12_RESOURCE_STATE_COPY_DEST);
