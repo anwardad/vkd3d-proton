@@ -600,7 +600,7 @@ void test_bindless_heap_sm66_nonuniform_typed_buffer_rw(void)
     }
 
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
-            bindless_heap_sm66_nonuniform_structured_buffer_rw_dxil);
+            bindless_heap_sm66_nonuniform_typed_buffer_rw_dxil);
     ID3D12GraphicsCommandList_SetDescriptorHeaps(context.list, 1, &heap);
     ID3D12GraphicsCommandList_SetComputeRootSignature(context.list, context.root_signature);
     ID3D12GraphicsCommandList_SetPipelineState(context.list, context.pipeline_state);
