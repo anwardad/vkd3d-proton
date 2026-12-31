@@ -263,12 +263,12 @@ void test_bindless_heap_sm66_nonuniform_uav_counter(void)
 void test_bindless_heap_sm66_nonuniform_cbv(void)
 {
 #ifdef VKD3D_HAVE_BOUNDED_SM66_NONUNIFORM_CBV_SHADER
-    static const uint32_t expected[] = { 101, 202, 303, 404 };
+    static const uint32_t expected[] = { 101, 202, 303, 202 };
     uint32_t cbv_data[4][D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT / sizeof(uint32_t)] = { 0 };
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
     D3D12_CONSTANT_BUFFER_VIEW_DESC cbv_desc;
-    ID3D12DescriptorHeap *heap;
+    ID3D12DescriptorHeap *heap, *cpu_heap;
     struct test_context context;
     ID3D12Resource *cbv_buffer, *output;
     struct resource_readback rb;
@@ -336,6 +336,18 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
         ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
     }
 
+    /* CPU-only heaps may be larger than the shader-visible window. Copying a
+     * high CPU index into a valid GPU slot must still work. */
+    cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 32);
+    cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
+            D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+    ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc,
+            get_cpu_descriptor_handle(&context, cpu_heap, 20));
+    ID3D12Device_CopyDescriptorsSimple(context.device, 1,
+            get_cpu_descriptor_handle(&context, heap, 14),
+            get_cpu_descriptor_handle(&context, cpu_heap, 20),
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
     memset(&uav_desc, 0, sizeof(uav_desc));
     uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
     uav_desc.Format = DXGI_FORMAT_UNKNOWN;
@@ -364,6 +376,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     release_resource_readback(&rb);
     ID3D12Resource_Release(output);
     ID3D12Resource_Release(cbv_buffer);
+    ID3D12DescriptorHeap_Release(cpu_heap);
     ID3D12DescriptorHeap_Release(heap);
     destroy_test_context(&context);
 #else
