@@ -28,6 +28,8 @@ jobs:
         python3 tests/generate_bindless_nonuniform_counter_header.py /tmp/bindless_heap_sm66_nonuniform_counter.dxil tests/shaders/bindless/headers/bindless_heap_sm66_nonuniform_counter.h
         subprojects/dxil-spirv/external/dxc-build/bin/dxc -T cs_6_6 -E main -Qstrip_reflect -Qstrip_debug -Vd -Fo /tmp/bindless_heap_sm66_nonuniform_cbv.dxil tests/shaders/bindless/bindless_heap_sm66_nonuniform_cbv.cs_6_6.hlsl
         python3 tests/generate_bindless_nonuniform_cbv_header.py /tmp/bindless_heap_sm66_nonuniform_cbv.dxil tests/shaders/bindless/headers/bindless_heap_sm66_nonuniform_cbv.h
+        subprojects/dxil-spirv/external/dxc-build/bin/dxc -T cs_6_0 -E main -Qstrip_reflect -Qstrip_debug -Vd -Fo /tmp/bindless_root_srv.dxil tests/shaders/bindless/bindless_root_srv.cs_6_0.hlsl
+        python3 tests/generate_bindless_root_srv_header.py /tmp/bindless_root_srv.dxil tests/shaders/bindless/headers/bindless_root_srv.h
 
     - name: Setup problem matcher
       uses: misyltoad/gcc-problem-matcher@v3
@@ -90,6 +92,13 @@ jobs:
         export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
         export VKD3D_CONFIG=force_bounded_descriptor_heap
         export VKD3D_TEST_MATCH=map_placed_resources
+        ./build-native-gcc-x64/tests/d3d12
+
+    - name: Run bounded root SRV and UAV software VA lookup test on Lavapipe
+      run: |
+        export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+        export VKD3D_CONFIG=force_bounded_descriptor_heap
+        export VKD3D_TEST_MATCH=bindless_heap_sm66_root_srv
         ./build-native-gcc-x64/tests/d3d12
 
     - name: Build Native Clang x64

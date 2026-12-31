@@ -43,6 +43,13 @@
 # endif
 #endif
 
+#if defined(__has_include)
+# if __has_include("shaders/bindless/headers/bindless_root_srv.h")
+#  include "shaders/bindless/headers/bindless_root_srv.h"
+#  define VKD3D_HAVE_BOUNDED_ROOT_SRV_SHADER
+# endif
+#endif
+
 static bool bounded_descriptor_heap_mode_enabled(void)
 {
     const char *config = getenv("VKD3D_CONFIG");
@@ -381,6 +388,76 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     destroy_test_context(&context);
 #else
     skip("Bounded non-uniform CBV shader was not generated.\\n");
+#endif
+}
+
+
+void test_bindless_heap_sm66_root_srv(void)
+{
+#ifdef VKD3D_HAVE_BOUNDED_ROOT_SRV_SHADER
+    static const uint32_t initial_value = 0x12345678;
+    static const uint32_t expected_value = initial_value + 1;
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_ROOT_PARAMETER root_parameters[2];
+    struct resource_readback rb;
+    struct test_context context;
+    ID3D12Resource *input, *output;
+    HRESULT hr;
+
+    if (!init_compute_test_context(&context))
+        return;
+
+    memset(&root_signature_desc, 0, sizeof(root_signature_desc));
+    memset(root_parameters, 0, sizeof(root_parameters));
+    root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+    root_signature_desc.pParameters = root_parameters;
+    root_signature_desc.NumParameters = ARRAY_SIZE(root_parameters);
+    root_parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    root_parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    root_parameters[0].Descriptor.ShaderRegister = 0;
+    root_parameters[0].Descriptor.RegisterSpace = 0;
+    root_parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    root_parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    root_parameters[1].Descriptor.ShaderRegister = 0;
+    root_parameters[1].Descriptor.RegisterSpace = 0;
+    hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
+    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\\n", (int)hr);
+
+    input = create_default_buffer(context.device, sizeof(initial_value), D3D12_RESOURCE_FLAG_NONE,
+            D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(input, 0, sizeof(initial_value), &initial_value, context.queue, context.list);
+    reset_command_list(context.list, context.allocator);
+    transition_resource_state(context.list, input, D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    output = create_default_buffer(context.device, sizeof(expected_value),
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
+            bindless_root_srv_dxil);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(context.list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(context.list, context.pipeline_state);
+    ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(context.list, 0,
+            ID3D12Resource_GetGPUVirtualAddress(input));
+    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(context.list, 1,
+            ID3D12Resource_GetGPUVirtualAddress(output));
+    ID3D12GraphicsCommandList_Dispatch(context.list, 1, 1, 1);
+
+    transition_resource_state(context.list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_buffer_readback_with_command_list(output, DXGI_FORMAT_R32_UINT, &rb, context.queue, context.list);
+    {
+        uint32_t value = get_readback_uint(&rb, 0, 0, 0);
+        ok(value == expected_value, "Root SRV readback: expected %#x, got %#x.\\n",
+                expected_value, value);
+    }
+
+    release_resource_readback(&rb);
+    ID3D12Resource_Release(output);
+    ID3D12Resource_Release(input);
+    destroy_test_context(&context);
+#else
+    skip("Bounded root SRV shader was not generated.\\n");
 #endif
 }
 
