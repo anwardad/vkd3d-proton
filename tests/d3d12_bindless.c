@@ -420,6 +420,12 @@ void test_bindless_heap_sm66_root_srv(void)
     if (!init_compute_test_context(&context))
         return;
 
+    if (!context_supports_dxil(&context))
+    {
+        destroy_test_context(&context);
+        return;
+    }
+
     memset(&root_signature_desc, 0, sizeof(root_signature_desc));
     memset(root_parameters, 0, sizeof(root_parameters));
     root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
