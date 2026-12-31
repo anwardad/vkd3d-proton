@@ -44,6 +44,13 @@
 #endif
 
 #if defined(__has_include)
+# if __has_include("shaders/bindless/headers/bindless_heap_sm66_nonuniform_structured_buffer_rw.h")
+#  include "shaders/bindless/headers/bindless_heap_sm66_nonuniform_structured_buffer_rw.h"
+#  define VKD3D_HAVE_BOUNDED_SM66_NONUNIFORM_STRUCTURED_BUFFER_RW_SHADER
+# endif
+#endif
+
+#if defined(__has_include)
 # if __has_include("shaders/bindless/headers/bindless_root_srv.h")
 #  include "shaders/bindless/headers/bindless_root_srv.h"
 #  define VKD3D_HAVE_BOUNDED_ROOT_SRV_SHADER
@@ -388,6 +395,121 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     destroy_test_context(&context);
 #else
     skip("Bounded non-uniform CBV shader was not generated.\n");
+#endif
+}
+
+
+void test_bindless_heap_sm66_nonuniform_structured_buffer_rw(void)
+{
+#ifdef VKD3D_HAVE_BOUNDED_SM66_NONUNIFORM_STRUCTURED_BUFFER_RW_SHADER
+    static const uint32_t source_values[] = { 101, 404 };
+    static const uint32_t zero_data[64] = { 0 };
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_FEATURE_DATA_SHADER_MODEL shader_model;
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    ID3D12DescriptorHeap *heap;
+    ID3D12Resource *sources[2], *destinations[2];
+    struct resource_readback rb;
+    struct test_context context;
+    unsigned int i;
+    HRESULT hr;
+
+    if (!init_compute_test_context(&context))
+        return;
+
+    shader_model.HighestShaderModel = D3D_SHADER_MODEL_6_6;
+    hr = ID3D12Device_CheckFeatureSupport(context.device, D3D12_FEATURE_SHADER_MODEL,
+            &shader_model, sizeof(shader_model));
+    if (FAILED(hr) || shader_model.HighestShaderModel < D3D_SHADER_MODEL_6_6)
+    {
+        skip("Shader model 6.6 not supported by device.\\n");
+        destroy_test_context(&context);
+        return;
+    }
+
+    memset(&root_signature_desc, 0, sizeof(root_signature_desc));
+    root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+    hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
+    ok(SUCCEEDED(hr), "Failed to create directly-indexed root signature, hr %#x.\\n", (int)hr);
+    if (FAILED(hr))
+    {
+        destroy_test_context(&context);
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(sources); i++)
+    {
+        sources[i] = create_upload_buffer(context.device, sizeof(source_values[i]), &source_values[i]);
+        destinations[i] = create_default_buffer(context.device, sizeof(zero_data),
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+        upload_buffer_data(destinations[i], 0, sizeof(zero_data), zero_data, context.queue, context.list);
+        reset_command_list(context.list, context.allocator);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(destinations); i++)
+        transition_resource_state(context.list, destinations[i], D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    /* Slots 9-12 deliberately place both divergent SRV/UAV pairs near the
+     * upper end of the 15-entry legacy Vulkan descriptor window. */
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
+    memset(&srv_desc, 0, sizeof(srv_desc));
+    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv_desc.Format = DXGI_FORMAT_UNKNOWN;
+    srv_desc.Buffer.NumElements = 1;
+    srv_desc.Buffer.StructureByteStride = sizeof(uint32_t);
+
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Format = DXGI_FORMAT_UNKNOWN;
+    uav_desc.Buffer.NumElements = ARRAY_SIZE(zero_data);
+    uav_desc.Buffer.StructureByteStride = sizeof(uint32_t);
+
+    for (i = 0; i < ARRAY_SIZE(sources); i++)
+    {
+        ID3D12Device_CreateShaderResourceView(context.device, sources[i], &srv_desc,
+                get_cpu_descriptor_handle(&context, heap, 9 + i));
+        ID3D12Device_CreateUnorderedAccessView(context.device, destinations[i], NULL, &uav_desc,
+                get_cpu_descriptor_handle(&context, heap, 11 + i));
+    }
+
+    context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
+            bindless_heap_sm66_nonuniform_structured_buffer_rw_dxil);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(context.list, 1, &heap);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(context.list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(context.list, context.pipeline_state);
+    ID3D12GraphicsCommandList_Dispatch(context.list, 1, 1, 1);
+
+    for (i = 0; i < ARRAY_SIZE(destinations); i++)
+        transition_resource_state(context.list, destinations[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+    for (i = 0; i < ARRAY_SIZE(destinations); i++)
+    {
+        unsigned int j;
+        get_buffer_readback_with_command_list(destinations[i], DXGI_FORMAT_R32_UINT,
+                &rb, context.queue, context.list);
+        for (j = 0; j < ARRAY_SIZE(zero_data); j++)
+        {
+            uint32_t expected = (j & 1) == i ? source_values[i] + j : 0;
+            uint32_t value = get_readback_uint(&rb, j, 0, 0);
+            ok(value == expected, "Divergent structured buffer destination %u element %u: expected %u, got %u.\\n",
+                    i, j, expected, value);
+        }
+        release_resource_readback(&rb);
+    }
+
+    ID3D12DescriptorHeap_Release(heap);
+    for (i = 0; i < ARRAY_SIZE(sources); i++)
+    {
+        ID3D12Resource_Release(destinations[i]);
+        ID3D12Resource_Release(sources[i]);
+    }
+    destroy_test_context(&context);
+#else
+    skip("Bounded non-uniform structured-buffer SRV/UAV shader was not generated.\\n");
 #endif
 }
 
