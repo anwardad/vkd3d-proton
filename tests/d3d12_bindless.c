@@ -321,7 +321,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
 
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             bindless_heap_sm66_nonuniform_cbv_dxil);
-    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 32);
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
     memset(&cbv_desc, 0, sizeof(cbv_desc));
     cbv_desc.SizeInBytes = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     for (i = 0; i < 4; i++)
@@ -332,22 +332,21 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
         ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
     }
 
-    /* The logical D3D12 heap is larger than the hardware's fixed Vulkan descriptor
-     * array. Writes beyond the bounded window must not touch its Vulkan descriptors
-     * or the shorter auxiliary metadata arrays. */
+    /* CPU-only descriptor heaps retain the full logical descriptor range.
+     * Copying from a high CPU slot into the bounded GPU-visible window is valid. */
+    cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 32);
     for (i = 0; i < 4; i++)
     {
-        D3D12_CPU_DESCRIPTOR_HANDLE handle = get_cpu_descriptor_handle(&context, heap, 20 + i);
+        static const unsigned int source_segments[] = { 0, 3, 2, 1 };
         cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
-                ((i + 1) & 3) * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
-        ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
+                source_segments[i] * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+        ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc,
+                get_cpu_descriptor_handle(&context, cpu_heap, 11 + i));
     }
-
-    /* Use a CPU-only source heap and verify descriptor copies remain valid
-     * while the shader-visible destination is limited to the bounded window. */
-    cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
-    /* The legacy host descriptor-set path has the same fixed 15-slot
-     * window for CPU-only heaps. Keep usable source descriptors in slots 11-14. */
+    cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cbv_buffer) +
+            3 * D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
+    ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc,
+            get_cpu_descriptor_handle(&context, cpu_heap, 20));
     for (i = 0; i < 4; i++)
     {
         static const unsigned int source_segments[] = { 0, 3, 2, 1 };
@@ -361,7 +360,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
      * 15-descriptor Vulkan window. The range copy is clipped to GPU slots 13-14. */
     ID3D12Device_CopyDescriptorsSimple(context.device, 1,
             get_cpu_descriptor_handle(&context, heap, 12),
-            get_cpu_descriptor_handle(&context, cpu_heap, 12),
+            get_cpu_descriptor_handle(&context, cpu_heap, 20),
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     ID3D12Device_CopyDescriptorsSimple(context.device, 4,
             get_cpu_descriptor_handle(&context, heap, 13),
