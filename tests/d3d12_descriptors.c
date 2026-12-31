@@ -264,6 +264,8 @@ void test_descriptor_tables(void)
     D3D12_GPU_DESCRIPTOR_HANDLE gpu_handle;
     ID3D12Resource *cb, *textures[4];
     unsigned int i, descriptor_size;
+    const char *config = getenv("VKD3D_CONFIG");
+    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 9 : 0;
     D3D12_SAMPLER_DESC sampler_desc;
     struct test_context_desc desc;
     D3D12_SUBRESOURCE_DATA data;
@@ -379,7 +381,10 @@ void test_descriptor_tables(void)
     sampler_desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 
-    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 6);
+    /* In bounded mode, place the two tables at offsets 9 and 12 so the final
+     * three-entry table reaches the last valid descriptor (slot 14). */
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            descriptor_index_base ? 15 : 6);
     sampler_heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 1);
 
     descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(context.device,
@@ -401,7 +406,7 @@ void test_descriptor_tables(void)
                 D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
     cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
-    cpu_handle.ptr += descriptor_size;
+    cpu_handle.ptr += (descriptor_index_base + 1) * descriptor_size;
     /* t0-t3 */
     for (i = 0; i < ARRAY_SIZE(textures); ++i)
     {
@@ -418,6 +423,7 @@ void test_descriptor_tables(void)
     ID3D12Device_CreateSampler(context.device, &sampler_desc, cpu_handle);
 
     gpu_handle = ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap);
+    gpu_handle.ptr += descriptor_index_base * descriptor_size;
 
     ID3D12GraphicsCommandList_ClearRenderTargetView(command_list, context.rtv, white, 0, NULL);
 
