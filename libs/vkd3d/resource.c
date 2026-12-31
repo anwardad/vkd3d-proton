@@ -5049,8 +5049,14 @@ static unsigned int d3d12_descriptor_heap_bounded_count(const struct d3d12_descr
 {
     unsigned int count = heap->desc.NumDescriptors;
 
-    if (!(heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
-            !(heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
+    if (!(heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
+        return count;
+
+    /* Legacy Vulkan descriptor-set mode has fixed-size host layouts as well
+     * as shader-visible layouts. CPU-only heaps can retain their full logical
+     * size only when host descriptors are stored in descriptor buffers. */
+    if (!(heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
+            d3d12_device_uses_descriptor_buffers(heap->device))
         return count;
 
     if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
