@@ -343,8 +343,8 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
         ID3D12Device_CreateConstantBufferView(context.device, &cbv_desc, handle);
     }
 
-    /* CPU-only heaps may be larger than the shader-visible window. Copying a
-     * high CPU index into a valid GPU slot must still work. */
+    /* Use a CPU-only source heap and verify descriptor copies remain valid
+     * while the shader-visible destination is limited to the bounded window. */
     cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15);
     /* The legacy host descriptor-set path has the same fixed 15-slot
      * window for CPU-only heaps. Keep usable source descriptors in slots 11-14. */
