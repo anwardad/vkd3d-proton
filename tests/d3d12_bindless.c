@@ -499,6 +499,8 @@ void test_bindless_heap_sm66_nonuniform_structured_buffer_rw(void)
                     i, j, expected, value);
         }
         release_resource_readback(&rb);
+        if (i + 1 < ARRAY_SIZE(destinations))
+            reset_command_list(context.list, context.allocator);
     }
 
     ID3D12DescriptorHeap_Release(heap);
