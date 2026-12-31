@@ -387,7 +387,7 @@ void test_bindless_heap_sm66_nonuniform_cbv(void)
     ID3D12DescriptorHeap_Release(heap);
     destroy_test_context(&context);
 #else
-    skip("Bounded non-uniform CBV shader was not generated.\\n");
+    skip("Bounded non-uniform CBV shader was not generated.\n");
 #endif
 }
 
@@ -462,7 +462,7 @@ void test_bindless_heap_sm66_root_srv(void)
     }
 
     hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
-    ok(SUCCEEDED(hr), "Failed to create 64-DWORD root signature with four static samplers, hr %#x.\\n", (int)hr);
+    ok(SUCCEEDED(hr), "Failed to create 64-DWORD root signature with four static samplers, hr %#x.\n", (int)hr);
     if (FAILED(hr))
     {
         destroy_test_context(&context);
@@ -494,7 +494,7 @@ void test_bindless_heap_sm66_root_srv(void)
     get_buffer_readback_with_command_list(output, DXGI_FORMAT_R32_UINT, &rb, context.queue, context.list);
     {
         uint32_t value = get_readback_uint(&rb, 0, 0, 0);
-        ok(value == expected_value, "Root SRV readback: expected %#x, got %#x.\\n",
+        ok(value == expected_value, "Root SRV readback: expected %#x, got %#x.\n",
                 expected_value, value);
     }
 
