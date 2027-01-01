@@ -467,6 +467,87 @@ void test_descriptor_tables(void)
 /* Tests overlapping descriptor heap ranges for SRV and UAV descriptor tables.
  * Only descriptors used by the pipeline have to be valid.
  */
+
+void test_bounded_execute_indirect_descriptor_table(void)
+{
+    ID3D12CommandSignature *command_signature;
+    D3D12_DRAW_ARGUMENTS draw_arguments = {3, 1, 0, 0};
+    ID3D12GraphicsCommandList *command_list;
+    ID3D12DescriptorHeap *heap;
+    ID3D12Resource *texture, *argument_buffer;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
+    D3D12_SUBRESOURCE_DATA texture_data;
+    struct test_context_desc desc;
+    struct resource_readback rb;
+    struct test_context context;
+    const char *config = getenv("VKD3D_CONFIG");
+    unsigned int descriptor_index_base =
+            config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
+    unsigned int value;
+    HRESULT hr;
+
+#include "shaders/descriptors/headers/update_descriptor_heap_after_closing.h"
+
+    static const float white[] = {1.0f, 1.0f, 1.0f, 1.0f};
+    static const unsigned int texture_pixels[] = {0xff00ff00};
+
+    memset(&desc, 0, sizeof(desc));
+    desc.no_root_signature = true;
+    if (!init_test_context(&context, &desc))
+        return;
+    command_list = context.list;
+
+    context.root_signature = create_texture_root_signature(context.device,
+            D3D12_SHADER_VISIBILITY_PIXEL, 0, 0);
+    context.pipeline_state = create_pipeline_state(context.device,
+            context.root_signature, context.render_target_desc.Format, NULL,
+            &update_descriptor_heap_after_closing_dxbc, NULL);
+
+    texture = create_default_texture(context.device, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+            0, D3D12_RESOURCE_STATE_COPY_DEST);
+    texture_data.pData = texture_pixels;
+    texture_data.RowPitch = sizeof(*texture_pixels);
+    texture_data.SlicePitch = texture_data.RowPitch;
+    upload_texture_data(texture, &texture_data, 1, context.queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, texture,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            descriptor_index_base + 1);
+    cpu_handle = get_cpu_descriptor_handle(&context, heap, descriptor_index_base);
+    ID3D12Device_CreateShaderResourceView(context.device, texture, NULL, cpu_handle);
+
+    argument_buffer = create_upload_buffer(context.device, sizeof(draw_arguments), &draw_arguments);
+    command_signature = create_command_signature(context.device, D3D12_INDIRECT_ARGUMENT_TYPE_DRAW);
+
+    ID3D12GraphicsCommandList_ClearRenderTargetView(command_list, context.rtv, white, 0, NULL);
+    ID3D12GraphicsCommandList_OMSetRenderTargets(command_list, 1, &context.rtv, false, NULL);
+    ID3D12GraphicsCommandList_SetGraphicsRootSignature(command_list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &heap);
+    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(command_list, 0,
+            get_gpu_descriptor_handle(&context, heap, descriptor_index_base));
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(command_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D12GraphicsCommandList_RSSetViewports(command_list, 1, &context.viewport);
+    ID3D12GraphicsCommandList_RSSetScissorRects(command_list, 1, &context.scissor_rect);
+    ID3D12GraphicsCommandList_ExecuteIndirect(command_list, command_signature, 1,
+            argument_buffer, 0, NULL, 0);
+
+    transition_resource_state(command_list, context.render_target,
+            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_texture_readback_with_command_list(context.render_target, 0, &rb, context.queue, command_list);
+    value = get_readback_uint(&rb, 0, 0, 0);
+    ok(value == 0xff00ff00, "Got unexpected value %#x.\\n", value);
+    release_resource_readback(&rb);
+
+    ID3D12CommandSignature_Release(command_signature);
+    ID3D12Resource_Release(argument_buffer);
+    ID3D12Resource_Release(texture);
+    ID3D12DescriptorHeap_Release(heap);
+    destroy_test_context(&context);
+}
+
 void test_descriptor_tables_overlapping_bindings(void)
 {
     ID3D12Resource *input_buffers[2], *output_buffers[2];
