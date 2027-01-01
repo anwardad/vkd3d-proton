@@ -3684,10 +3684,11 @@ static HRESULT vkd3d_create_compute_pipeline(struct d3d12_pipeline_state *state,
     VK_CALL(vkDestroyShaderModule(device->vk_device, pipeline_info.stage.module, NULL));
     if (vr < 0)
     {
-        ERR("Failed to create Vulkan compute pipeline, hr %#x.\n", (int)hr);
+        hr = hresult_from_vk_result(vr);
+        ERR("Failed to create Vulkan compute pipeline, VkResult %d, hr %#x.\n", vr, (int)hr);
         ERR("  Root signature: %"PRIx64"\n", state->root_signature->pso_compatibility_hash);
         ERR("  Shader: %"PRIx64".\n", state->compute.code.meta.hash);
-        return hresult_from_vk_result(vr);
+        return hr;
     }
 
     if (feedback_info.pipelineStageCreationFeedbackCount)
