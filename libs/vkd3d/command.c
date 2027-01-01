@@ -23227,6 +23227,12 @@ static void STDMETHODCALLTYPE d3d12_command_list_DispatchMesh(d3d12_command_list
         return;
     }
 
+    if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
+    {
+        WARN("Failed to capture bounded descriptor snapshot for mesh draw.\n");
+        return;
+    }
+
     list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
 
     if (!list->predication.fallback_enabled)
