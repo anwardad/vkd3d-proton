@@ -2896,6 +2896,15 @@ struct vkd3d_root_descriptor_info
     union vkd3d_descriptor_info info;
 };
 
+struct vkd3d_bounded_descriptor_table_plan
+{
+    uint32_t source_offset;
+    uint32_t window_offset;
+    uint32_t descriptor_count;
+    uint32_t heap_type;
+    bool active;
+};
+
 struct vkd3d_pipeline_bindings
 {
     const struct d3d12_root_signature *root_signature;
@@ -2904,6 +2913,11 @@ struct vkd3d_pipeline_bindings
     uint32_t dirty_flags; /* vkd3d_pipeline_dirty_flags */
 
     uint32_t descriptor_tables[D3D12_MAX_ROOT_COST];
+    uint64_t descriptor_table_set_mask;
+    struct vkd3d_bounded_descriptor_table_plan bounded_descriptor_tables[D3D12_MAX_ROOT_COST];
+    uint32_t bounded_resource_descriptor_count;
+    uint32_t bounded_sampler_descriptor_count;
+    bool bounded_descriptor_plan_valid;
     uint64_t legacy_descriptor_set_dirty_mask;
 
     /* Needed when VK_KHR_push_descriptor is not available. */

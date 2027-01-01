@@ -7734,6 +7734,103 @@ static void d3d12_command_list_update_inline_redzone(struct d3d12_command_list *
     bindings->dirty_flags &= ~VKD3D_PIPELINE_DIRTY_INLINE_REDZONE;
 }
 
+static bool d3d12_command_list_build_bounded_descriptor_table_plan(
+        const struct d3d12_command_list *list, struct vkd3d_pipeline_bindings *bindings)
+{
+    const struct d3d12_root_signature *root_signature = bindings->root_signature;
+    const struct vkd3d_shader_descriptor_table *table;
+    const struct d3d12_descriptor_heap *heap;
+    struct vkd3d_bounded_descriptor_table_plan *plan;
+    uint32_t resource_window_offset = 0;
+    uint32_t sampler_window_offset = 0;
+    uint32_t descriptor_count, window_capacity, source_offset;
+    unsigned int root_parameter_index;
+    uint64_t descriptor_table_mask;
+    bool sampler, valid = true;
+
+    memset(bindings->bounded_descriptor_tables, 0,
+            sizeof(bindings->bounded_descriptor_tables));
+
+    if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED))
+        return true;
+
+    descriptor_table_mask = root_signature->descriptor_table_mask &
+            bindings->descriptor_table_set_mask;
+
+    while (descriptor_table_mask)
+    {
+        root_parameter_index = vkd3d_bitmask_iter64(&descriptor_table_mask);
+        table = root_signature_get_descriptor_table(root_signature, root_parameter_index);
+        plan = &bindings->bounded_descriptor_tables[root_parameter_index];
+
+        sampler = table->binding_count &&
+                table->first_binding[0].type == VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER;
+        heap = sampler ? list->descriptor_heap.buffers.sampler.heap :
+                list->descriptor_heap.buffers.resource.heap;
+        source_offset = bindings->descriptor_tables[root_parameter_index];
+        window_capacity = sampler ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT :
+                VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+        descriptor_count = table->descriptor_count;
+
+        /* Resolve unbounded ranges against the currently bound logical heap.
+         * The physical window can only represent the part that actually exists. */
+        if (descriptor_count == UINT32_MAX)
+        {
+            if (!heap)
+            {
+                WARN("Cannot plan an unbounded descriptor table without a bound heap.\n");
+                valid = false;
+                continue;
+            }
+
+            descriptor_count = source_offset < heap->desc.NumDescriptors ?
+                    heap->desc.NumDescriptors - source_offset : 0;
+        }
+
+        if (sampler)
+        {
+            if (descriptor_count > window_capacity - sampler_window_offset)
+            {
+                WARN("Active sampler tables require %u descriptors, exceeding the %u-slot window.\n",
+                        sampler_window_offset + descriptor_count, window_capacity);
+                valid = false;
+                continue;
+            }
+
+            plan->window_offset = sampler_window_offset;
+            sampler_window_offset += descriptor_count;
+            plan->heap_type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+        }
+        else
+        {
+            if (descriptor_count > window_capacity - resource_window_offset)
+            {
+                WARN("Active resource tables require %u descriptors, exceeding the %u-slot window.\n",
+                        resource_window_offset + descriptor_count, window_capacity);
+                valid = false;
+                continue;
+            }
+
+            plan->window_offset = resource_window_offset;
+            resource_window_offset += descriptor_count;
+            plan->heap_type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        }
+
+        plan->source_offset = source_offset;
+        plan->descriptor_count = descriptor_count;
+        plan->active = true;
+
+        TRACE("Bounded table plan: root parameter %u, heap type %u, source %u, window %u, count %u.\n",
+                root_parameter_index, plan->heap_type, plan->source_offset,
+                plan->window_offset, plan->descriptor_count);
+    }
+
+    bindings->bounded_resource_descriptor_count = resource_window_offset;
+    bindings->bounded_sampler_descriptor_count = sampler_window_offset;
+    bindings->bounded_descriptor_plan_valid = valid;
+    return valid;
+}
+
 static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_command_list *list,
         struct vkd3d_pipeline_bindings *bindings, VkPipelineLayout layout, VkShaderStageFlags push_stages)
 {
@@ -7745,6 +7842,9 @@ static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_comm
     uint64_t descriptor_table_mask;
 
     assert(root_signature->descriptor_table_count);
+
+    if (!d3d12_command_list_build_bounded_descriptor_table_plan(list, bindings))
+        WARN("Bounded descriptor table plan is not representable; retaining the legacy clamped path for this command.\\n");
     descriptor_table_mask = root_signature->descriptor_table_mask;
 
     while (descriptor_table_mask)
@@ -14475,6 +14575,10 @@ static void d3d12_command_list_set_descriptor_heaps(struct d3d12_command_list *l
          */
         memset(list->graphics_bindings.descriptor_tables, 0, sizeof(list->graphics_bindings.descriptor_tables));
         memset(list->compute_bindings.descriptor_tables, 0, sizeof(list->compute_bindings.descriptor_tables));
+        list->graphics_bindings.descriptor_table_set_mask = 0;
+        list->compute_bindings.descriptor_table_set_mask = 0;
+        list->graphics_bindings.bounded_descriptor_plan_valid = false;
+        list->compute_bindings.bounded_descriptor_plan_valid = false;
     }
 }
 
@@ -14538,6 +14642,10 @@ static void d3d12_command_list_set_descriptor_heaps_buffers(struct d3d12_command
     {
         memset(list->graphics_bindings.descriptor_tables, 0, sizeof(list->graphics_bindings.descriptor_tables));
         memset(list->compute_bindings.descriptor_tables, 0, sizeof(list->compute_bindings.descriptor_tables));
+        list->graphics_bindings.descriptor_table_set_mask = 0;
+        list->compute_bindings.descriptor_table_set_mask = 0;
+        list->graphics_bindings.bounded_descriptor_plan_valid = false;
+        list->compute_bindings.bounded_descriptor_plan_valid = false;
     }
 }
 
@@ -14581,6 +14689,10 @@ static void d3d12_command_list_set_descriptor_heaps_sets(struct d3d12_command_li
     {
         memset(list->graphics_bindings.descriptor_tables, 0, sizeof(list->graphics_bindings.descriptor_tables));
         memset(list->compute_bindings.descriptor_tables, 0, sizeof(list->compute_bindings.descriptor_tables));
+        list->graphics_bindings.descriptor_table_set_mask = 0;
+        list->compute_bindings.descriptor_table_set_mask = 0;
+        list->graphics_bindings.bounded_descriptor_plan_valid = false;
+        list->compute_bindings.bounded_descriptor_plan_valid = false;
     }
 }
 
@@ -14621,6 +14733,8 @@ static void d3d12_command_list_set_root_signature(struct d3d12_command_list *lis
         return;
 
     bindings->root_signature = root_signature;
+    bindings->descriptor_table_set_mask = 0;
+    bindings->bounded_descriptor_plan_valid = false;
     bindings->static_sampler_set = VK_NULL_HANDLE;
 
     if (root_signature)
@@ -14768,6 +14882,10 @@ static inline void d3d12_command_list_set_descriptor_table_embedded(struct d3d12
             list, bindings, index, d3d12_desc_heap_offset_from_embedded_gpu_handle(
                     base_descriptor, cbv_srv_uav_size_log2, sampler_size_log2));
 
+    if (root_signature && index < root_signature->parameter_count &&
+            root_signature->parameters[index].parameter_type == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+        bindings->descriptor_table_set_mask |= 1ull << index;
+
     if (root_signature)
     {
 #ifdef VKD3D_ENABLE_BREADCRUMBS
@@ -14806,6 +14924,10 @@ static inline void d3d12_command_list_set_descriptor_table(struct d3d12_command_
     assert(index < ARRAY_SIZE(bindings->descriptor_tables));
     bindings->descriptor_tables[index] = d3d12_command_list_validate_bounded_descriptor_table_offset(
             list, bindings, index, d3d12_desc_heap_offset_from_gpu_handle(base_descriptor));
+
+    if (root_signature && index < root_signature->parameter_count &&
+            root_signature->parameters[index].parameter_type == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+        bindings->descriptor_table_set_mask |= 1ull << index;
 
     if (root_signature)
     {
