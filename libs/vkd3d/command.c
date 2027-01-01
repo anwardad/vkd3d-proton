@@ -7991,8 +7991,10 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
         layouts[i] = bindless_state->legacy.set_info[i].vk_set_layout;
 
     /* Reuse the first pool with remaining capacity instead of allocating a
-     * fresh pool for every snapshot after the head pool fills up. */
-    while (pool && pool->snapshot_count >= VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY)
+     * fresh pool for every snapshot after the head pool fills up. Fragmented
+     * pools are permanently skipped after Vulkan rejects an allocation. */
+    while (pool && (pool->exhausted ||
+            pool->snapshot_count >= VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY))
         pool = pool->next;
 
     if (!pool)
@@ -8010,11 +8012,18 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
     if ((vr = VK_CALL(vkAllocateDescriptorSets(allocator->device->vk_device,
             &allocate_info, descriptor_sets))) < 0)
     {
-        /* A pool can become fragmented before its nominal set capacity is used. */
-        if ((vr != VK_ERROR_OUT_OF_POOL_MEMORY && vr != VK_ERROR_FRAGMENTED_POOL) ||
-                !d3d12_command_allocator_create_bounded_snapshot_pool(allocator, &pool))
+        /* A pool can become fragmented before its nominal set capacity is used.
+         * Do not retry it on subsequent snapshots after an allocation failure. */
+        if (vr != VK_ERROR_OUT_OF_POOL_MEMORY && vr != VK_ERROR_FRAGMENTED_POOL)
         {
             WARN("Failed to allocate bounded snapshot descriptor sets, vr %d.\\n", vr);
+            return false;
+        }
+
+        pool->exhausted = true;
+        if (!d3d12_command_allocator_create_bounded_snapshot_pool(allocator, &pool))
+        {
+            WARN("Failed to create a replacement bounded snapshot descriptor pool.\\n");
             return false;
         }
 
@@ -8022,6 +8031,7 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
         if ((vr = VK_CALL(vkAllocateDescriptorSets(allocator->device->vk_device,
                 &allocate_info, descriptor_sets))) < 0)
         {
+            pool->exhausted = true;
             WARN("Failed to allocate bounded snapshot descriptor sets from a fresh pool, vr %d.\\n", vr);
             return false;
         }
