@@ -1973,7 +1973,8 @@ void test_copy_descriptors_range_sizes(void)
     ID3D12DescriptorHeap *heap;
     ID3D12CommandQueue *queue;
     ID3D12Device *device;
-    unsigned int i;
+    unsigned int i, descriptor_index_base;
+    const char *config = getenv("VKD3D_CONFIG");
     D3D12_BOX box;
 
 #include "shaders/descriptors/headers/copy_descriptors_range_sizes.h"
@@ -1991,8 +1992,10 @@ void test_copy_descriptors_range_sizes(void)
     command_list = context.list;
     queue = context.queue;
 
+    descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
     cpu_heap = create_cpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 10);
-    heap = create_gpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8);
+    heap = create_gpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            descriptor_index_base + 8);
 
     green_handle = get_cpu_descriptor_handle(&context, cpu_heap, 0);
     blue_handle = get_cpu_descriptor_handle(&context, cpu_heap, 1);
@@ -2026,38 +2029,38 @@ void test_copy_descriptors_range_sizes(void)
             &copy_descriptors_range_sizes_dxbc, NULL);
 
     /* copy descriptors */
-    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, 1);
+    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base + 1);
     dst_range_sizes[0] = 1;
     src_handles[0] = blue_handle;
     src_range_sizes[0] = 1;
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, dst_range_sizes,
             1, src_handles, src_range_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, 2);
+    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base + 2);
     dst_range_sizes[0] = 1;
     src_handles[0] = green_handle;
     src_range_sizes[0] = 1;
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, dst_range_sizes,
             1, src_handles, src_range_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, 3);
+    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base + 3);
     src_handles[0] = blue_handle;
     src_range_sizes[0] = 1;
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, NULL,
             1, src_handles, src_range_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, 4);
+    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base + 4);
     src_handles[0] = green_handle;
     src_range_sizes[0] = 1;
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, NULL,
             1, src_handles, src_range_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, 5);
+    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base + 5);
     src_handles[0] = blue_handle;
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, NULL,
             1, src_handles, NULL, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, 0);
+    dst_handles[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base);
     src_handles[0] = green_handle;
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, NULL,
             1, src_handles, NULL, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -2074,7 +2077,7 @@ void test_copy_descriptors_range_sizes(void)
     for (i = 0; i < desc.rt_width; ++i)
     {
         ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(command_list, 0,
-                get_gpu_descriptor_handle(&context, heap, i));
+                get_gpu_descriptor_handle(&context, heap, descriptor_index_base + i));
         set_viewport(&context.viewport, i, 0.0f, 1.0f, desc.rt_height, 0.0f, 1.0f);
         ID3D12GraphicsCommandList_RSSetViewports(command_list, 1, &context.viewport);
         ID3D12GraphicsCommandList_DrawInstanced(command_list, 3, 1, 0, 0);
