@@ -128,7 +128,7 @@ void test_create_descriptor_heap(void)
 
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-            heap_desc.NumDescriptors = 1;
+            heap_desc.NumDescriptors = 13;
             cpu_sampler_heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&cpu_sampler_heap);
@@ -149,11 +149,11 @@ void test_create_descriptor_heap(void)
                 sampler_desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
                 sampler_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 
-                src_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_sampler_heap);
-                ID3D12Device_CreateSampler(device, &sampler_desc, src_handle);
-
                 descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                         D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                src_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_sampler_heap);
+                src_handle.ptr += (SIZE_T)descriptor_size * 12;
+                ID3D12Device_CreateSampler(device, &sampler_desc, src_handle);
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
                 dst_handle.ptr += (SIZE_T)descriptor_size * 12;
 
@@ -180,7 +180,7 @@ void test_create_descriptor_heap(void)
 
             heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-            heap_desc.NumDescriptors = 1;
+            heap_desc.NumDescriptors = 16;
             cpu_heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&cpu_heap);
@@ -201,11 +201,11 @@ void test_create_descriptor_heap(void)
                 srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
                 srv_desc.Buffer.NumElements = 1;
 
-                src_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_heap);
-                ID3D12Device_CreateShaderResourceView(device, NULL, &srv_desc, src_handle);
-
                 descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                src_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_heap);
+                src_handle.ptr += (SIZE_T)descriptor_size * 15;
+                ID3D12Device_CreateShaderResourceView(device, NULL, &srv_desc, src_handle);
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
                 dst_handle.ptr += (SIZE_T)descriptor_size * 15;
 

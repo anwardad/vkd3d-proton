@@ -5069,14 +5069,8 @@ static unsigned int d3d12_descriptor_heap_bounded_count(const struct d3d12_descr
 
 static unsigned int d3d12_descriptor_heap_logical_count(const struct d3d12_descriptor_heap *heap)
 {
-    /* Legacy descriptor sets have a fixed host-visible window for CPU-only
-     * heaps. Shader-visible heaps retain full CPU-side metadata so a later
-     * descriptor-window remap can populate the fixed Vulkan arrays. */
-    if ((heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
-            !(heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
-            !d3d12_device_uses_descriptor_buffers(heap->device))
-        return d3d12_descriptor_heap_bounded_count(heap);
-
+    /* Both CPU-only and shader-visible D3D12 heaps retain their full logical
+     * size. Legacy Vulkan descriptor sets remain a separate fixed-size view. */
     return heap->desc.NumDescriptors;
 }
 
@@ -5133,7 +5127,6 @@ static void d3d12_descriptor_heap_update_descriptor_sets(struct d3d12_descriptor
     uint32_t i, valid_count = 0;
 
     if ((heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
-            (heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
             !d3d12_device_uses_descriptor_buffers(heap->device))
     {
         for (i = 0; i < write_count; i++)
@@ -10022,9 +10015,8 @@ static HRESULT d3d12_descriptor_heap_create_descriptor_set(struct d3d12_descript
         return hresult_from_vk_result(vr);
     }
 
-    if (bounded && (descriptor_heap->desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
-        descriptor_count = descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
-                ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+    if (bounded)
+        descriptor_count = d3d12_descriptor_heap_bounded_count(descriptor_heap);
 
     if (binding->vk_init_null_descriptor_type != VK_DESCRIPTOR_TYPE_SAMPLER || bounded)
     {
