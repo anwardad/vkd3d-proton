@@ -8204,6 +8204,12 @@ static HRESULT vkd3d_bindless_state_init_legacy(struct vkd3d_bindless_state *bin
          * matching packed copy for every snapshot. */
         bindless_state->flags |= VKD3D_BINDLESS_CBV_AS_SSBO |
                 VKD3D_BINDLESS_RAW_SSBO;
+
+        /* Raw SSBO views may start at byte offsets smaller than Vulkan's
+         * storage-buffer alignment. Preserve those offsets in the sideband
+         * buffer, which bounded descriptor snapshots pack alongside the view. */
+        if (device_info->properties2.properties.limits.minStorageBufferOffsetAlignment > 4)
+            bindless_state->flags |= VKD3D_SSBO_OFFSET_BUFFER;
     }
     else
         bindless_state->flags = vkd3d_bindless_state_get_bindless_flags(device);
