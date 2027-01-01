@@ -1864,6 +1864,92 @@ void test_execute_indirect_multi_dispatch(void)
 }
 
 
+
+void test_bounded_raw_uav_first_element(void)
+{
+    D3D12_DESCRIPTOR_RANGE descriptor_range;
+    D3D12_ROOT_PARAMETER root_parameter;
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    ID3D12DescriptorHeap *heap;
+    ID3D12GraphicsCommandList *command_list;
+    ID3D12Resource *output;
+    const char *config = getenv("VKD3D_CONFIG");
+    unsigned int descriptor_index_base =
+            config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
+    const uint32_t initial_values[2] = {0, 0};
+    struct resource_readback rb;
+    struct test_context context;
+    uint32_t value;
+    HRESULT hr;
+
+#include "shaders/command/headers/execute_indirect_multi_dispatch.h"
+
+    if (!init_compute_test_context(&context))
+        return;
+    command_list = context.list;
+
+    output = create_default_buffer(context.device, sizeof(initial_values),
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(output, 0, sizeof(initial_values), initial_values, context.queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, output,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    memset(&descriptor_range, 0, sizeof(descriptor_range));
+    descriptor_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    descriptor_range.NumDescriptors = 1;
+    descriptor_range.BaseShaderRegister = 0;
+    descriptor_range.RegisterSpace = 0;
+    descriptor_range.OffsetInDescriptorsFromTableStart = 0;
+
+    memset(&root_parameter, 0, sizeof(root_parameter));
+    root_parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_parameter.DescriptorTable.NumDescriptorRanges = 1;
+    root_parameter.DescriptorTable.pDescriptorRanges = &descriptor_range;
+    root_parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    memset(&root_signature_desc, 0, sizeof(root_signature_desc));
+    root_signature_desc.NumParameters = 1;
+    root_signature_desc.pParameters = &root_parameter;
+    hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
+    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\n", (int)hr);
+
+    context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
+            execute_indirect_multi_dispatch_dxbc);
+
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            descriptor_index_base + 1);
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Buffer.FirstElement = 1;
+    uav_desc.Buffer.NumElements = 1;
+    uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+    ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
+            get_cpu_descriptor_handle(&context, heap, descriptor_index_base));
+
+    ID3D12GraphicsCommandList_SetComputeRootSignature(command_list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &heap);
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 0,
+            get_gpu_descriptor_handle(&context, heap, descriptor_index_base));
+    ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
+
+    transition_resource_state(command_list, output,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_buffer_readback_with_command_list(output, DXGI_FORMAT_UNKNOWN, &rb, context.queue, command_list);
+    value = get_readback_uint(&rb, 0, 0, 0);
+    ok(value == 0, "Raw UAV view wrote outside FirstElement: first word is %u.\n", value);
+    value = get_readback_uint(&rb, 1, 0, 0);
+    ok(value == 1, "Raw UAV view at FirstElement 1 expected 1, got %u.\n", value);
+    release_resource_readback(&rb);
+
+    ID3D12DescriptorHeap_Release(heap);
+    ID3D12Resource_Release(output);
+    destroy_test_context(&context);
+}
+
 void test_bounded_execute_indirect_dispatch_descriptor_table(void)
 {
     D3D12_DESCRIPTOR_RANGE descriptor_range;
