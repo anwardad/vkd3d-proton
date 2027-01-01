@@ -7849,16 +7849,51 @@ static bool d3d12_command_list_build_bounded_descriptor_table_plan(
     return valid;
 }
 
+static bool d3d12_command_list_build_bounded_descriptor_table_offsets(
+        const struct d3d12_root_signature *root_signature,
+        const struct vkd3d_bounded_descriptor_table_plan *plans,
+        uint64_t table_mask, uint32_t table_offsets[D3D12_MAX_ROOT_COST])
+{
+    const struct vkd3d_shader_descriptor_table *table;
+    unsigned int root_parameter_index;
+
+    memset(table_offsets, 0, sizeof(uint32_t) * D3D12_MAX_ROOT_COST);
+    table_mask &= root_signature->descriptor_table_mask;
+
+    while (table_mask)
+    {
+        root_parameter_index = vkd3d_bitmask_iter64(&table_mask);
+        table = root_signature_get_descriptor_table(root_signature, root_parameter_index);
+
+        if (!plans[root_parameter_index].active ||
+                table->table_index >= root_signature->descriptor_table_count ||
+                table->table_index >= D3D12_MAX_ROOT_COST)
+            return false;
+
+        table_offsets[table->table_index] = plans[root_parameter_index].window_offset;
+    }
+
+    return true;
+}
+
 static void d3d12_command_list_capture_bounded_descriptor_snapshot(
         struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
 {
     struct d3d12_command_allocator *allocator = list->allocator;
     struct vkd3d_bounded_descriptor_snapshot *snapshot;
+    uint32_t table_offsets[D3D12_MAX_ROOT_COST];
 
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
             !bindings->bounded_descriptor_plan_valid || !bindings->descriptor_table_set_mask ||
             !bindings->root_signature)
         return;
+
+    if (!d3d12_command_list_build_bounded_descriptor_table_offsets(bindings->root_signature,
+            bindings->bounded_descriptor_tables, bindings->descriptor_table_set_mask, table_offsets))
+    {
+        WARN("Failed to build packed root-table offsets for bounded descriptor snapshot.\\n");
+        return;
+    }
 
     if (!vkd3d_array_reserve((void **)&allocator->bounded_descriptor_snapshots,
             &allocator->bounded_descriptor_snapshots_size,
@@ -7871,6 +7906,7 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
 
     snapshot = &allocator->bounded_descriptor_snapshots[allocator->bounded_descriptor_snapshot_count++];
     memcpy(snapshot->tables, bindings->bounded_descriptor_tables, sizeof(snapshot->tables));
+    memcpy(snapshot->table_offsets, table_offsets, sizeof(snapshot->table_offsets));
     snapshot->vk_command_buffer = list->cmd.vk_command_buffer;
     snapshot->table_mask = bindings->descriptor_table_set_mask;
     snapshot->resource_descriptor_count = bindings->bounded_resource_descriptor_count;
