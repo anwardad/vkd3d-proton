@@ -7958,7 +7958,7 @@ static bool d3d12_command_allocator_create_bounded_snapshot_pool(
     if ((vr = VK_CALL(vkCreateDescriptorPool(allocator->device->vk_device,
             &pool_info, NULL, &pool->vk_descriptor_pool))) < 0)
     {
-        WARN("Failed to create bounded snapshot descriptor pool, vr %d.\\n", vr);
+        WARN("Failed to create bounded snapshot descriptor pool, vr %d.\n", vr);
         vkd3d_free(pool);
         return false;
     }
@@ -8016,14 +8016,14 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
          * Do not retry it on subsequent snapshots after an allocation failure. */
         if (vr != VK_ERROR_OUT_OF_POOL_MEMORY && vr != VK_ERROR_FRAGMENTED_POOL)
         {
-            WARN("Failed to allocate bounded snapshot descriptor sets, vr %d.\\n", vr);
+            WARN("Failed to allocate bounded snapshot descriptor sets, vr %d.\n", vr);
             return false;
         }
 
         pool->exhausted = true;
         if (!d3d12_command_allocator_create_bounded_snapshot_pool(allocator, &pool))
         {
-            WARN("Failed to create a replacement bounded snapshot descriptor pool.\\n");
+            WARN("Failed to create a replacement bounded snapshot descriptor pool.\n");
             return false;
         }
 
@@ -8032,7 +8032,7 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
                 &allocate_info, descriptor_sets))) < 0)
         {
             pool->exhausted = true;
-            WARN("Failed to allocate bounded snapshot descriptor sets from a fresh pool, vr %d.\\n", vr);
+            WARN("Failed to allocate bounded snapshot descriptor sets from a fresh pool, vr %d.\n", vr);
             return false;
         }
     }
@@ -8393,7 +8393,7 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
     if (!d3d12_command_list_build_bounded_descriptor_table_offsets(bindings->root_signature,
             bindings->bounded_descriptor_tables, bindings->descriptor_table_set_mask, table_offsets))
     {
-        WARN("Failed to build packed root-table offsets for bounded descriptor snapshot.\\n");
+        WARN("Failed to build packed root-table offsets for bounded descriptor snapshot.\n");
         return false;
     }
 
@@ -8402,7 +8402,7 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
             allocator->bounded_descriptor_snapshot_count + 1,
             sizeof(*allocator->bounded_descriptor_snapshots)))
     {
-        WARN("Failed to retain bounded descriptor snapshot for command submission.\\n");
+        WARN("Failed to retain bounded descriptor snapshot for command submission.\n");
         return false;
     }
 
@@ -8410,7 +8410,7 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
     memset(snapshot, 0, sizeof(*snapshot));
     if (!d3d12_command_allocator_allocate_bounded_snapshot_sets(allocator, snapshot->vk_descriptor_sets))
     {
-        WARN("Failed to allocate isolated Vulkan descriptor sets for bounded snapshot.\\n");
+        WARN("Failed to allocate isolated Vulkan descriptor sets for bounded snapshot.\n");
         return false;
     }
 
@@ -9005,7 +9005,7 @@ static void d3d12_command_list_update_descriptors(struct d3d12_command_list *lis
      * still needs the packed offsets and per-draw snapshot metadata. */
     if ((list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
             !d3d12_command_list_build_bounded_descriptor_table_plan(list, bindings))
-        WARN("Bounded descriptor table plan is not representable; retaining the legacy clamped path for this command.\\n");
+        WARN("Bounded descriptor table plan is not representable; retaining the legacy clamped path for this command.\n");
 
     bind_point_layout = d3d12_root_signature_get_layout(rs, list->active_pipeline_type);
     layout = bind_point_layout->vk_pipeline_layout;
@@ -9894,7 +9894,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_lis
 
     if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
     {
-        WARN("Failed to capture bounded descriptor snapshot for draw.\\n");
+        WARN("Failed to capture bounded descriptor snapshot for draw.\n");
         return;
     }
 
@@ -9973,7 +9973,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
 
     if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
     {
-        WARN("Failed to capture bounded descriptor snapshot for draw.\\n");
+        WARN("Failed to capture bounded descriptor snapshot for draw.\n");
         return;
     }
 
@@ -10173,7 +10173,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
 
     if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->compute_bindings, true))
     {
-        WARN("Failed to capture bounded descriptor snapshot for dispatch.\\n");
+        WARN("Failed to capture bounded descriptor snapshot for dispatch.\n");
         return;
     }
 
@@ -19783,7 +19783,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
 
             if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
             {
-                WARN("Failed to capture bounded descriptor snapshot for indirect draw.\\n");
+                WARN("Failed to capture bounded descriptor snapshot for indirect draw.\n");
                 break;
             }
 
@@ -19814,7 +19814,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
 
             if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
             {
-                WARN("Failed to capture bounded descriptor snapshot for indexed indirect draw.\\n");
+                WARN("Failed to capture bounded descriptor snapshot for indexed indirect draw.\n");
                 break;
             }
 
@@ -19840,7 +19840,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
 
             if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
             {
-                WARN("Failed to capture bounded descriptor snapshot for indirect mesh draw.\\n");
+                WARN("Failed to capture bounded descriptor snapshot for indirect mesh draw.\n");
                 break;
             }
 
@@ -19872,7 +19872,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
 
             if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->compute_bindings, true))
             {
-                WARN("Failed to capture bounded descriptor snapshot for indirect dispatch.\\n");
+                WARN("Failed to capture bounded descriptor snapshot for indirect dispatch.\n");
                 break;
             }
 
