@@ -1675,6 +1675,9 @@ struct d3d12_descriptor_heap
     LONG refcount;
     LONG internal_refcount;
 
+    /* Incremented whenever logical descriptor contents are modified. */
+    uint64_t mutation_version;
+
     uint64_t gpu_va;
     D3D12_DESCRIPTOR_HEAP_DESC desc;
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_va;
@@ -1722,6 +1725,16 @@ struct d3d12_descriptor_heap
      * For RTV/DSV heaps, we just encode rtv_desc structs inline. */
     DECLSPEC_ALIGN(D3D12_DESC_ALIGNMENT) BYTE descriptors[];
 };
+
+static inline void d3d12_descriptor_heap_mark_modified(struct d3d12_descriptor_heap *heap)
+{
+    vkd3d_atomic_uint64_increment(&heap->mutation_version, vkd3d_memory_order_release);
+}
+
+static inline uint64_t d3d12_descriptor_heap_get_mutation_version(const struct d3d12_descriptor_heap *heap)
+{
+    return vkd3d_atomic_uint64_load_explicit((uint64_t *)&heap->mutation_version, vkd3d_memory_order_acquire);
+}
 
 HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
         const D3D12_DESCRIPTOR_HEAP_DESC *desc, struct d3d12_descriptor_heap **descriptor_heap);
