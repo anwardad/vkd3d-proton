@@ -1967,6 +1967,7 @@ void test_bounded_execute_indirect_dispatch_descriptor_table(void)
 }
 
 
+
 void test_bounded_execute_indirect_dispatch_heap_rebind(void)
 {
     D3D12_DESCRIPTOR_RANGE descriptor_range;
@@ -1979,11 +1980,11 @@ void test_bounded_execute_indirect_dispatch_heap_rebind(void)
     ID3D12CommandSignature *command_signature;
     ID3D12DescriptorHeap *heaps[2];
     ID3D12GraphicsCommandList *command_list;
-    ID3D12Resource *output, *argument_buffer;
+    ID3D12Resource *outputs[2], *argument_buffer, *readback_source;
     const char *config = getenv("VKD3D_CONFIG");
     unsigned int descriptor_index_base =
             config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
-    const uint32_t initial_values[2] = {0, 0};
+    const uint32_t initial_value = 0;
     struct resource_readback rb;
     struct test_context context;
     unsigned int i;
@@ -2018,12 +2019,15 @@ void test_bounded_execute_indirect_dispatch_heap_rebind(void)
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             execute_indirect_multi_dispatch_dxbc);
 
-    output = create_default_buffer(context.device, sizeof(initial_values),
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
-    upload_buffer_data(output, 0, sizeof(initial_values), initial_values, context.queue, command_list);
-    reset_command_list(command_list, context.allocator);
-    transition_resource_state(command_list, output,
-            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    for (i = 0; i < ARRAY_SIZE(outputs); ++i)
+    {
+        outputs[i] = create_default_buffer(context.device, sizeof(initial_value),
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+        upload_buffer_data(outputs[i], 0, sizeof(initial_value), &initial_value, context.queue, command_list);
+        reset_command_list(command_list, context.allocator);
+        transition_resource_state(command_list, outputs[i],
+                D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
 
     for (i = 0; i < ARRAY_SIZE(heaps); ++i)
     {
@@ -2032,10 +2036,10 @@ void test_bounded_execute_indirect_dispatch_heap_rebind(void)
         memset(&uav_desc, 0, sizeof(uav_desc));
         uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
         uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        uav_desc.Buffer.FirstElement = i;
+        uav_desc.Buffer.FirstElement = 0;
         uav_desc.Buffer.NumElements = 1;
         uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-        ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
+        ID3D12Device_CreateUnorderedAccessView(context.device, outputs[i], NULL, &uav_desc,
                 get_cpu_descriptor_handle(&context, heaps[i], descriptor_index_base));
     }
 
@@ -2068,9 +2072,19 @@ void test_bounded_execute_indirect_dispatch_heap_rebind(void)
     ID3D12DescriptorHeap_Release(heaps[0]);
     ID3D12DescriptorHeap_Release(heaps[1]);
 
-    transition_resource_state(command_list, output,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    get_buffer_readback_with_command_list(output, DXGI_FORMAT_UNKNOWN, &rb, context.queue, command_list);
+    for (i = 0; i < ARRAY_SIZE(outputs); ++i)
+        transition_resource_state(command_list, outputs[i],
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+    readback_source = create_default_buffer(context.device, 2 * sizeof(uint32_t),
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    for (i = 0; i < ARRAY_SIZE(outputs); ++i)
+        ID3D12GraphicsCommandList_CopyBufferRegion(command_list, readback_source,
+                i * sizeof(uint32_t), outputs[i], 0, sizeof(uint32_t));
+    transition_resource_state(command_list, readback_source,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+    get_buffer_readback_with_command_list(readback_source, DXGI_FORMAT_UNKNOWN, &rb, context.queue, command_list);
     value = get_readback_uint(&rb, 0, 0, 0);
     ok(value == 1, "First heap rebind result: expected 1, got %u.\n", value);
     value = get_readback_uint(&rb, 1, 0, 0);
@@ -2079,7 +2093,9 @@ void test_bounded_execute_indirect_dispatch_heap_rebind(void)
 
     ID3D12CommandSignature_Release(command_signature);
     ID3D12Resource_Release(argument_buffer);
-    ID3D12Resource_Release(output);
+    ID3D12Resource_Release(readback_source);
+    ID3D12Resource_Release(outputs[0]);
+    ID3D12Resource_Release(outputs[1]);
     destroy_test_context(&context);
 }
 
