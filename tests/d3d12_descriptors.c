@@ -157,6 +157,8 @@ void test_create_descriptor_heap(void)
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
                 dst_handle.ptr += (SIZE_T)descriptor_size * 12;
 
+                /* Also write directly to the high logical slot. */
+                ID3D12Device_CreateSampler(device, &sampler_desc, dst_handle);
                 ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                         D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                 ID3D12DescriptorHeap_Release(heap);
@@ -207,6 +209,8 @@ void test_create_descriptor_heap(void)
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
                 dst_handle.ptr += (SIZE_T)descriptor_size * 15;
 
+                /* Exercise the direct write path as well as descriptor copy. */
+                ID3D12Device_CreateShaderResourceView(device, NULL, &srv_desc, dst_handle);
                 ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                 ID3D12DescriptorHeap_Release(heap);
