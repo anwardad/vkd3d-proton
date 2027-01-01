@@ -2898,6 +2898,8 @@ struct vkd3d_root_descriptor_info
 
 struct vkd3d_bounded_descriptor_table_plan
 {
+    struct d3d12_descriptor_heap *source_heap;
+    uint64_t source_heap_mutation_version;
     uint32_t source_offset;
     uint32_t window_offset;
     uint32_t descriptor_count;

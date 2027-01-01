@@ -7822,14 +7822,18 @@ static bool d3d12_command_list_build_bounded_descriptor_table_plan(
             plan->heap_type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         }
 
+        plan->source_heap = heap;
+        plan->source_heap_mutation_version = heap ?
+                d3d12_descriptor_heap_get_mutation_version(heap) : 0;
         plan->source_offset = source_offset;
         plan->descriptor_count = descriptor_count;
         plan->available_descriptor_count = available_descriptor_count;
         plan->active = true;
 
-        TRACE("Bounded table plan: root parameter %u, heap type %u, source %u, window %u, count %u, available %u.\n",
+        TRACE("Bounded table plan: root parameter %u, heap type %u, source %u, window %u, count %u, available %u, heap version %llu.\n",
                 root_parameter_index, plan->heap_type, plan->source_offset,
-                plan->window_offset, plan->descriptor_count, plan->available_descriptor_count);
+                plan->window_offset, plan->descriptor_count, plan->available_descriptor_count,
+                (unsigned long long)plan->source_heap_mutation_version);
     }
 
     bindings->bounded_resource_descriptor_count = resource_window_offset;
