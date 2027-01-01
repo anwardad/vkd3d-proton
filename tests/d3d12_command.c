@@ -1919,8 +1919,11 @@ void test_bounded_raw_uav_first_element(void)
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             execute_indirect_multi_dispatch_dxbc);
 
+    /* Keep one descriptor per FirstElement. A GPU descriptor may be updated
+     * while recording, but all recorded uses of that same slot see its final
+     * contents when submitted. Distinct slots test the per-window offset data. */
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            descriptor_index_base + 1);
+            descriptor_index_base + 3);
     memset(&uav_desc, 0, sizeof(uav_desc));
     uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
     uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
@@ -1931,15 +1934,15 @@ void test_bounded_raw_uav_first_element(void)
     ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
     ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &heap);
 
-    /* Reuse the same logical heap slot with several raw-view offsets. Each
-     * dispatch captures its own descriptor and SSBO offset-sideband snapshot. */
     for (i = 1; i < 4; i++)
     {
+        unsigned int descriptor_index = descriptor_index_base + i - 1;
+
         uav_desc.Buffer.FirstElement = i;
         ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
-                get_cpu_descriptor_handle(&context, heap, descriptor_index_base));
+                get_cpu_descriptor_handle(&context, heap, descriptor_index));
         ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 0,
-                get_gpu_descriptor_handle(&context, heap, descriptor_index_base));
+                get_gpu_descriptor_handle(&context, heap, descriptor_index));
         ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
 
         if (i < 3)
