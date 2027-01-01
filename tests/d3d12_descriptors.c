@@ -1155,8 +1155,20 @@ void test_update_compute_descriptor_tables(void)
 
     buffer_pso = create_compute_pipeline_state(device, context.root_signature,
         update_compute_descriptor_tables_buffer_dxbc);
+    if (!buffer_pso)
+    {
+        destroy_test_context(&context);
+        return;
+    }
+
     texture_pso = create_compute_pipeline_state(device, context.root_signature,
         update_compute_descriptor_tables_texture_dxbc);
+    if (!texture_pso)
+    {
+        ID3D12PipelineState_Release(buffer_pso);
+        destroy_test_context(&context);
+        return;
+    }
 
     for (i = 0; i < ARRAY_SIZE(output_buffers); ++i)
     {
