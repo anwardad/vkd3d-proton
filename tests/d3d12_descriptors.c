@@ -275,7 +275,7 @@ void test_descriptor_tables(void)
     ID3D12Resource *cb, *textures[4];
     unsigned int i, descriptor_size;
     const char *config = getenv("VKD3D_CONFIG");
-    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 9 : 0;
+    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 25 : 0;
     D3D12_SAMPLER_DESC sampler_desc;
     struct test_context_desc desc;
     D3D12_SUBRESOURCE_DATA data;
@@ -391,10 +391,10 @@ void test_descriptor_tables(void)
     sampler_desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler_desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 
-    /* In bounded mode, place the two tables at offsets 9 and 12 so the final
-     * three-entry table reaches the last valid descriptor (slot 14). */
+    /* In bounded mode, place the two tables beyond the 15-entry physical
+     * descriptor array. The window planner must remap these logical slots. */
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            descriptor_index_base ? 15 : 6);
+            descriptor_index_base ? descriptor_index_base + 6 : 6);
     sampler_heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 1);
 
     descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(context.device,
