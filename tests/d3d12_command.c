@@ -1910,7 +1910,7 @@ void test_bounded_execute_indirect_dispatch_descriptor_table(void)
     root_signature_desc.NumParameters = 1;
     root_signature_desc.pParameters = &root_parameter;
     hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
-    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\\n", (int)hr);
+    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\n", (int)hr);
 
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             execute_indirect_multi_dispatch_dxbc);
@@ -1942,7 +1942,7 @@ void test_bounded_execute_indirect_dispatch_descriptor_table(void)
     command_signature_desc.pArgumentDescs = &argument_desc;
     hr = ID3D12Device_CreateCommandSignature(context.device, &command_signature_desc, NULL,
             &IID_ID3D12CommandSignature, (void **)&command_signature);
-    ok(SUCCEEDED(hr), "Failed to create command signature, hr %#x.\\n", (int)hr);
+    ok(SUCCEEDED(hr), "Failed to create command signature, hr %#x.\n", (int)hr);
 
     ID3D12GraphicsCommandList_SetComputeRootSignature(command_list, context.root_signature);
     ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
@@ -1956,7 +1956,7 @@ void test_bounded_execute_indirect_dispatch_descriptor_table(void)
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     get_buffer_readback_with_command_list(output, DXGI_FORMAT_UNKNOWN, &rb, context.queue, command_list);
     value = get_readback_uint(&rb, 0, 0, 0);
-    ok(value == 24, "Expected indirect dispatch to write 24, got %u.\\n", value);
+    ok(value == 24, "Expected indirect dispatch to write 24, got %u.\n", value);
     release_resource_readback(&rb);
 
     ID3D12CommandSignature_Release(command_signature);
