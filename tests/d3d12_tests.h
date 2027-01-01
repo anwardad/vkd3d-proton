@@ -129,6 +129,7 @@ decl_test(test_update_descriptor_tables);
 decl_test(test_update_descriptor_heap_after_closing_command_list);
 decl_test(test_bounded_execute_indirect_descriptor_table);
 decl_test(test_bounded_execute_indirect_dispatch_descriptor_table);
+decl_test(test_bounded_execute_indirect_dispatch_heap_rebind);
 decl_test(test_update_compute_descriptor_tables);
 decl_test(test_update_descriptor_tables_after_root_signature_change);
 decl_test(test_copy_descriptors);
