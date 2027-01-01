@@ -1871,7 +1871,7 @@ void test_bounded_raw_uav_first_element(void)
     D3D12_ROOT_PARAMETER root_parameter;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
-    ID3D12DescriptorHeap *heap;
+    ID3D12DescriptorHeap *cpu_heap, *heap;
     ID3D12GraphicsCommandList *command_list;
     ID3D12Resource *output;
     const char *config = getenv("VKD3D_CONFIG");
@@ -1919,9 +1919,10 @@ void test_bounded_raw_uav_first_element(void)
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             execute_indirect_multi_dispatch_dxbc);
 
-    /* Keep one descriptor per FirstElement. A GPU descriptor may be updated
-     * while recording, but all recorded uses of that same slot see its final
-     * contents when submitted. Distinct slots test the per-window offset data. */
+    /* Copy raw UAV descriptors with distinct offsets from a CPU-only heap
+     * into the high shader-visible window. Then overwrite the sources to make
+     * sure the destination owns the copied offset sideband metadata. */
+    cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3);
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
             descriptor_index_base + 3);
     memset(&uav_desc, 0, sizeof(uav_desc));
@@ -1929,6 +1930,27 @@ void test_bounded_raw_uav_first_element(void)
     uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
     uav_desc.Buffer.NumElements = 1;
     uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+
+    for (i = 1; i < 4; i++)
+    {
+        unsigned int source_index = i - 1;
+        unsigned int descriptor_index = descriptor_index_base + source_index;
+
+        uav_desc.Buffer.FirstElement = i;
+        ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
+                get_cpu_descriptor_handle(&context, cpu_heap, source_index));
+        ID3D12Device_CopyDescriptorsSimple(context.device, 1,
+                get_cpu_descriptor_handle(&context, heap, descriptor_index),
+                get_cpu_descriptor_handle(&context, cpu_heap, source_index),
+                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    }
+
+    /* The copied GPU descriptors must retain FirstElement 1, 2, and 3 even
+     * after every CPU source descriptor has been rewritten to element 0. */
+    uav_desc.Buffer.FirstElement = 0;
+    for (i = 0; i < 3; i++)
+        ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
+                get_cpu_descriptor_handle(&context, cpu_heap, i));
 
     ID3D12GraphicsCommandList_SetComputeRootSignature(command_list, context.root_signature);
     ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
@@ -1938,9 +1960,6 @@ void test_bounded_raw_uav_first_element(void)
     {
         unsigned int descriptor_index = descriptor_index_base + i - 1;
 
-        uav_desc.Buffer.FirstElement = i;
-        ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
-                get_cpu_descriptor_handle(&context, heap, descriptor_index));
         ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 0,
                 get_gpu_descriptor_handle(&context, heap, descriptor_index));
         ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
@@ -1969,6 +1988,7 @@ void test_bounded_raw_uav_first_element(void)
     release_resource_readback(&rb);
 
     ID3D12DescriptorHeap_Release(heap);
+    ID3D12DescriptorHeap_Release(cpu_heap);
     ID3D12Resource_Release(output);
     destroy_test_context(&context);
 }
