@@ -5227,16 +5227,19 @@ static void d3d12_descriptor_heap_copy_bounded_payloads(
             continue;
 
         set_info = &dst_heap->device->bindless_state.legacy.set_info[i];
-        if (!d3d12_descriptor_heap_get_bounded_payload(src_heap, set_info->set_index,
-                src_index, &payload))
-            continue;
 
         {
             struct vkd3d_bounded_descriptor_payload *dst_payload =
                     d3d12_descriptor_heap_get_bounded_payload_ptr(dst_heap,
                             set_info->set_index, dst_index, true);
-            if (dst_payload)
+            if (!dst_payload)
+                continue;
+
+            if (d3d12_descriptor_heap_get_bounded_payload(src_heap, set_info->set_index,
+                    src_index, &payload))
                 *dst_payload = payload;
+            else
+                memset(dst_payload, 0, sizeof(*dst_payload));
         }
     }
 }
