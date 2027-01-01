@@ -8041,6 +8041,309 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
     return true;
 }
 
+static struct d3d12_descriptor_heap *d3d12_command_allocator_get_bounded_snapshot_heap(
+        const struct vkd3d_bounded_descriptor_snapshot *snapshot, D3D12_DESCRIPTOR_HEAP_TYPE heap_type)
+{
+    unsigned int i;
+
+    for (i = 0; i < D3D12_MAX_ROOT_COST; i++)
+    {
+        if (snapshot->tables[i].active && snapshot->tables[i].heap_type == heap_type)
+            return snapshot->tables[i].source_heap;
+    }
+
+    return NULL;
+}
+
+static bool d3d12_command_allocator_materialize_bounded_descriptor_snapshot(
+        struct d3d12_command_allocator *allocator,
+        const struct vkd3d_bounded_descriptor_snapshot *snapshot)
+{
+    struct d3d12_device *device = allocator->device;
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    const struct vkd3d_bindless_state *bindless_state = &device->bindless_state;
+    struct d3d12_descriptor_heap *resource_heap;
+    VkDescriptorImageInfo image_infos[VKD3D_BOUNDED_DESCRIPTOR_COUNT];
+    VkDescriptorBufferInfo buffer_infos[VKD3D_BOUNDED_DESCRIPTOR_COUNT];
+    VkBufferView buffer_views[VKD3D_BOUNDED_DESCRIPTOR_COUNT];
+    struct vkd3d_scratch_allocation raw_va_allocation, range_allocation;
+    VkDescriptorBufferInfo raw_va_buffer, range_buffer;
+    VkDeviceSize alignment, byte_count;
+    VkWriteDescriptorSet write;
+    uint32_t set_index, root_parameter_index, descriptor_index;
+    uint32_t capacity, table_count, i, j, flags, binding_index;
+    bool has_raw_va = false, has_offset_buffer = false;
+
+    memset(&raw_va_allocation, 0, sizeof(raw_va_allocation));
+    memset(&range_allocation, 0, sizeof(range_allocation));
+    memset(&raw_va_buffer, 0, sizeof(raw_va_buffer));
+    memset(&range_buffer, 0, sizeof(range_buffer));
+
+    resource_heap = d3d12_command_allocator_get_bounded_snapshot_heap(
+            snapshot, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    for (set_index = 0; set_index < bindless_state->legacy.set_count; set_index++)
+    {
+        flags = bindless_state->legacy.set_info[set_index].flags & VKD3D_BINDLESS_SET_EXTRA_MASK;
+        has_raw_va |= !!(flags & VKD3D_BINDLESS_SET_EXTRA_RAW_VA_AUX_BUFFER);
+        has_offset_buffer |= !!(flags & VKD3D_BINDLESS_SET_EXTRA_OFFSET_BUFFER);
+    }
+
+    alignment = max((VkDeviceSize)sizeof(VkDeviceAddress),
+            device->device_info.properties2.properties.limits.minStorageBufferOffsetAlignment);
+
+    if (has_raw_va && snapshot->resource_descriptor_count)
+    {
+        byte_count = snapshot->resource_descriptor_count * sizeof(VkDeviceAddress);
+        if (!d3d12_command_allocator_allocate_scratch_memory(allocator,
+                VKD3D_SCRATCH_POOL_KIND_UNIFORM_UPLOAD, byte_count, alignment, ~0u, &raw_va_allocation) ||
+                !raw_va_allocation.host_ptr)
+        {
+            WARN("Failed to allocate host-visible bounded raw-VA sideband window.\n");
+            return false;
+        }
+
+        memset(raw_va_allocation.host_ptr, 0, byte_count);
+        for (root_parameter_index = 0; root_parameter_index < D3D12_MAX_ROOT_COST; root_parameter_index++)
+        {
+            const struct vkd3d_bounded_descriptor_table_plan *plan = &snapshot->tables[root_parameter_index];
+            const VkDeviceAddress *source;
+
+            if (!plan->active || plan->heap_type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+                    !plan->source_heap || !plan->source_heap->raw_va_aux_buffer.host_ptr ||
+                    !plan->available_descriptor_count)
+                continue;
+
+            source = plan->source_heap->raw_va_aux_buffer.host_ptr;
+            memcpy((VkDeviceAddress *)raw_va_allocation.host_ptr + plan->window_offset,
+                    source + plan->source_offset,
+                    plan->available_descriptor_count * sizeof(*source));
+        }
+
+        raw_va_buffer.buffer = raw_va_allocation.buffer;
+        raw_va_buffer.offset = raw_va_allocation.offset;
+        raw_va_buffer.range = byte_count;
+    }
+
+    if (has_offset_buffer && snapshot->resource_descriptor_count)
+    {
+        byte_count = snapshot->resource_descriptor_count * sizeof(struct vkd3d_bound_buffer_range);
+        if (!d3d12_command_allocator_allocate_scratch_memory(allocator,
+                VKD3D_SCRATCH_POOL_KIND_UNIFORM_UPLOAD, byte_count, alignment, ~0u, &range_allocation) ||
+                !range_allocation.host_ptr)
+        {
+            WARN("Failed to allocate host-visible bounded buffer-range sideband window.\n");
+            return false;
+        }
+
+        memset(range_allocation.host_ptr, 0, byte_count);
+        for (root_parameter_index = 0; root_parameter_index < D3D12_MAX_ROOT_COST; root_parameter_index++)
+        {
+            const struct vkd3d_bounded_descriptor_table_plan *plan = &snapshot->tables[root_parameter_index];
+            const struct vkd3d_bound_buffer_range *source;
+
+            if (!plan->active || plan->heap_type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+                    !plan->source_heap || !plan->source_heap->buffer_ranges.host_ptr ||
+                    !plan->available_descriptor_count)
+                continue;
+
+            source = plan->source_heap->buffer_ranges.host_ptr;
+            memcpy((struct vkd3d_bound_buffer_range *)range_allocation.host_ptr + plan->window_offset,
+                    source + plan->source_offset,
+                    plan->available_descriptor_count * sizeof(*source));
+        }
+
+        range_buffer.buffer = range_allocation.buffer;
+        range_buffer.offset = range_allocation.offset;
+        range_buffer.range = byte_count;
+    }
+
+    for (set_index = 0; set_index < bindless_state->legacy.set_count; set_index++)
+    {
+        const struct vkd3d_bindless_set_info *set_info = &bindless_state->legacy.set_info[set_index];
+        VkDescriptorType descriptor_type = set_info->vk_descriptor_type;
+
+        capacity = set_info->heap_type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+
+        memset(image_infos, 0, sizeof(image_infos));
+        memset(buffer_infos, 0, sizeof(buffer_infos));
+        memset(buffer_views, 0, sizeof(buffer_views));
+
+        switch (descriptor_type)
+        {
+            case VK_DESCRIPTOR_TYPE_SAMPLER:
+                for (i = 0; i < capacity; i++)
+                    image_infos[i].sampler = bindless_state->bounded_fallback_sampler;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+                for (i = 0; i < capacity; i++)
+                    image_infos[i].sampler = bindless_state->bounded_fallback_sampler;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+            case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+                break;
+
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+                for (i = 0; i < capacity; i++)
+                    buffer_infos[i].range = VK_WHOLE_SIZE;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+                break;
+
+            default:
+                WARN("Unsupported descriptor type %u in bounded snapshot materializer.\n", descriptor_type);
+                return false;
+        }
+
+        for (root_parameter_index = 0; root_parameter_index < D3D12_MAX_ROOT_COST; root_parameter_index++)
+        {
+            const struct vkd3d_bounded_descriptor_table_plan *plan = &snapshot->tables[root_parameter_index];
+            struct vkd3d_bounded_descriptor_payload payload;
+
+            if (!plan->active || plan->heap_type != set_info->heap_type || !plan->source_heap)
+                continue;
+
+            table_count = min(plan->available_descriptor_count, plan->descriptor_count);
+            for (j = 0; j < table_count; j++)
+            {
+                descriptor_index = plan->window_offset + j;
+                if (descriptor_index >= capacity ||
+                        !d3d12_descriptor_heap_get_bounded_payload(plan->source_heap,
+                                set_info->set_index, plan->source_offset + j, &payload))
+                    continue;
+
+                if (payload.descriptor_type != descriptor_type)
+                {
+                    WARN("Bounded descriptor payload type %u does not match set type %u.\n",
+                            payload.descriptor_type, descriptor_type);
+                    continue;
+                }
+
+                switch (descriptor_type)
+                {
+                    case VK_DESCRIPTOR_TYPE_SAMPLER:
+                    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+                    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+                    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+                    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+                        image_infos[descriptor_index] = payload.info.image;
+                        break;
+
+                    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+                    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+                        buffer_infos[descriptor_index] = payload.info.buffer;
+                        break;
+
+                    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+                    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+                        buffer_views[descriptor_index] = payload.info.buffer_view;
+                        break;
+
+                    default:
+                        break;
+                }
+            }
+        }
+
+        memset(&write, 0, sizeof(write));
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = snapshot->vk_descriptor_sets[set_index];
+        write.dstBinding = set_info->binding_index;
+        write.descriptorCount = capacity;
+        write.descriptorType = descriptor_type;
+
+        switch (descriptor_type)
+        {
+            case VK_DESCRIPTOR_TYPE_SAMPLER:
+            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+            case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+                write.pImageInfo = image_infos;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+                write.pBufferInfo = buffer_infos;
+                break;
+
+            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+            case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+                write.pTexelBufferView = buffer_views;
+                break;
+
+            default:
+                return false;
+        }
+
+        VK_CALL(vkUpdateDescriptorSets(device->vk_device, 1, &write, 0, NULL));
+
+        flags = set_info->flags & VKD3D_BINDLESS_SET_EXTRA_MASK;
+        binding_index = 0;
+        while (flags)
+        {
+            enum vkd3d_bindless_set_flag flag = (enum vkd3d_bindless_set_flag)(flags & -flags);
+            VkDescriptorBufferInfo extra_buffer_info;
+            VkWriteDescriptorSet extra_write;
+
+            memset(&extra_buffer_info, 0, sizeof(extra_buffer_info));
+            extra_buffer_info.range = VK_WHOLE_SIZE;
+
+            switch (flag)
+            {
+                case VKD3D_BINDLESS_SET_EXTRA_RAW_VA_AUX_BUFFER:
+                    if (raw_va_allocation.buffer)
+                        extra_buffer_info = raw_va_buffer;
+                    else if (resource_heap)
+                        extra_buffer_info = resource_heap->raw_va_aux_buffer.descriptor;
+                    break;
+
+                case VKD3D_BINDLESS_SET_EXTRA_OFFSET_BUFFER:
+                    if (range_allocation.buffer)
+                        extra_buffer_info = range_buffer;
+                    else if (resource_heap)
+                        extra_buffer_info = resource_heap->buffer_ranges.descriptor;
+                    break;
+
+#ifdef VKD3D_ENABLE_DESCRIPTOR_QA
+                case VKD3D_BINDLESS_SET_EXTRA_FEEDBACK_PAYLOAD_INFO_BUFFER:
+                    extra_buffer_info = *vkd3d_descriptor_debug_get_payload_info_descriptor(device->descriptor_qa_global_info);
+                    break;
+
+                case VKD3D_BINDLESS_SET_EXTRA_FEEDBACK_CONTROL_INFO_BUFFER:
+                    if (resource_heap)
+                        extra_buffer_info = resource_heap->descriptor_heap_info.descriptor;
+                    break;
+#endif
+
+                default:
+                    WARN("Unsupported bounded descriptor extra binding flag %#x.\n", flag);
+                    return false;
+            }
+
+            memset(&extra_write, 0, sizeof(extra_write));
+            extra_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            extra_write.dstSet = snapshot->vk_descriptor_sets[set_index];
+            extra_write.dstBinding = binding_index++;
+            extra_write.descriptorCount = 1;
+            extra_write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            extra_write.pBufferInfo = &extra_buffer_info;
+            VK_CALL(vkUpdateDescriptorSets(device->vk_device, 1, &extra_write, 0, NULL));
+
+            flags &= ~(uint32_t)flag;
+        }
+    }
+
+    return true;
+}
+
 static void d3d12_command_list_capture_bounded_descriptor_snapshot(
         struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
 {
