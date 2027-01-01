@@ -8197,9 +8197,12 @@ static HRESULT vkd3d_bindless_state_init_legacy(struct vkd3d_bindless_state *bin
     if (bindless_state->flags & VKD3D_BINDLESS_BOUNDED)
     {
         /* Use SSBO-backed views and ordinary push descriptors for root
-         * descriptors. HD 4000 does not expose bufferDeviceAddress. */
+         * descriptors. HD 4000 does not expose bufferDeviceAddress.
+         * Keep typed buffer views exact: bounded-window snapshots relocate
+         * descriptors, so the per-heap typed offset sideband would need a
+         * matching packed copy for every snapshot. */
         bindless_state->flags |= VKD3D_BINDLESS_CBV_AS_SSBO |
-                VKD3D_BINDLESS_RAW_SSBO | VKD3D_TYPED_OFFSET_BUFFER;
+                VKD3D_BINDLESS_RAW_SSBO;
     }
     else
         bindless_state->flags = vkd3d_bindless_state_get_bindless_flags(device);
