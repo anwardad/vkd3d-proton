@@ -381,11 +381,18 @@ static dxil_spv_bool dxil_srv_remap(void *userdata, const dxil_spv_d3d_binding *
     if (shader_interface_info->flags & VKD3D_SHADER_INTERFACE_BOUNDED_DESCRIPTOR_HEAP)
     {
         /* HD 4000 lacks dynamic indexing for texel-buffer descriptor arrays.
-         * Route all buffer views through the SSBO + typed-offset path instead. */
+         * Route all buffer views through the SSBO + typed-offset path instead.
+         * Typed buffers need the dedicated RAW_SSBO mapping too, otherwise
+         * the lookup selects the storage-texel-buffer layout before the
+         * descriptor type is changed to StorageBuffer below. */
         if (d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_RAW_BUFFER ||
                 d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_STRUCTURED_BUFFER ||
                 d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_TYPED_BUFFER)
+        {
             use_ssbo = true;
+            if (d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_TYPED_BUFFER)
+                resource_flags_ssbo |= VKD3D_SHADER_BINDING_FLAG_RAW_SSBO;
+        }
     }
 
     /* For heap, we have the option to dynamically fall back to texel buffers.
@@ -555,7 +562,11 @@ static dxil_spv_bool dxil_uav_remap(void *userdata, const dxil_spv_uav_d3d_bindi
         if (d3d_binding->d3d_binding.kind == DXIL_SPV_RESOURCE_KIND_RAW_BUFFER ||
                 d3d_binding->d3d_binding.kind == DXIL_SPV_RESOURCE_KIND_STRUCTURED_BUFFER ||
                 d3d_binding->d3d_binding.kind == DXIL_SPV_RESOURCE_KIND_TYPED_BUFFER)
+        {
             use_ssbo = true;
+            if (d3d_binding->d3d_binding.kind == DXIL_SPV_RESOURCE_KIND_TYPED_BUFFER)
+                resource_flags_ssbo |= VKD3D_SHADER_BINDING_FLAG_RAW_SSBO;
+        }
     }
 
     /* Bounded mode has no texel-buffer array indexing fallback. */
