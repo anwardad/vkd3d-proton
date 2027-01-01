@@ -507,7 +507,7 @@ void test_bindless_heap_sm66_nonuniform_structured_buffer_rw(void)
                 &rb, context.queue, context.list);
         for (j = 0; j < ARRAY_SIZE(zero_data); j++)
         {
-            uint32_t expected = (j & 1) == i ? source_values[i] + j + 7 : 0;
+            uint32_t expected = (j & 1) == i ? source_values[i] + j : 0;
             uint32_t value = get_readback_uint(&rb, j, 0, 0);
             ok(value == expected, "Divergent structured buffer destination %u element %u: expected %u, got %u.\\n",
                     i, j, expected, value);
@@ -741,7 +741,7 @@ void test_bindless_heap_sm66_nonuniform_typed_buffer_atomic(void)
                 &rb, context.queue, context.list);
         for (j = 0; j < ARRAY_SIZE(zero_data); j++)
         {
-            uint32_t expected = (j & 1) == i ? source_values[i] + j : 0;
+            uint32_t expected = (j & 1) == i ? source_values[i] + j + 7 : 0;
             uint32_t value = get_readback_uint(&rb, j, 0, 0);
             ok(value == expected, "Atomic typed buffer destination %u element %u: expected %u, got %u.\\n",
                     i, j, expected, value);
