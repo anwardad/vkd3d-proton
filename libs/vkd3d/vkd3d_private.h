@@ -1447,7 +1447,13 @@ struct vkd3d_descriptor_binding
  * this data structure should be small. */
 struct vkd3d_descriptor_metadata_types
 {
-    VkDescriptorType current_null_type;
+    /* A non-null image descriptor stores its VkImageLayout here. For null
+     * descriptors this instead caches the current null descriptor type. */
+    union
+    {
+        VkDescriptorType current_null_type;
+        VkImageLayout current_image_layout;
+    };
     uint8_t set_info_mask;
     /* If SINGLE_DESCRIPTOR is set, use the embedded write info instead
      * to avoid missing caches. */

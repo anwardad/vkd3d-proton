@@ -7469,6 +7469,7 @@ static void vkd3d_create_texture_srv(vkd3d_cpu_descriptor_va_t desc_va,
 
     d.view->info.image.view = view;
     d.view->info.image.flags = VKD3D_DESCRIPTOR_FLAG_IMAGE_VIEW | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
+    d.types->current_image_layout = descriptor_info.image.imageLayout;
     d.types->set_info_mask = 1u << info_index;
     d.types->single_binding = binding;
 
@@ -8403,6 +8404,7 @@ static void vkd3d_create_texture_uav(vkd3d_cpu_descriptor_va_t desc_va,
     vk_subresource_range = vk_subresource_range_from_view(view);
     vkd3d_descriptor_metadata_setup_image_view(&d.view->info.image,
             view->info.texture.vk_view_type, &vk_subresource_range, resource, desc);
+    d.types->current_image_layout = descriptor_info.image.imageLayout;
     d.types->set_info_mask = 1u << info_index;
     d.types->single_binding = binding;
 
