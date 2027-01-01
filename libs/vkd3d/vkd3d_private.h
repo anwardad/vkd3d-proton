@@ -2834,6 +2834,8 @@ struct vkd3d_descriptor_heap_meta_allocation
     uint32_t index;
 };
 
+struct vkd3d_bounded_descriptor_snapshot_pool;
+
 /* ID3D12CommandAllocator */
 struct d3d12_command_allocator
 {
@@ -2876,6 +2878,7 @@ struct d3d12_command_allocator
     struct vkd3d_bounded_descriptor_snapshot *bounded_descriptor_snapshots;
     size_t bounded_descriptor_snapshots_size;
     size_t bounded_descriptor_snapshot_count;
+    struct vkd3d_bounded_descriptor_snapshot_pool *bounded_descriptor_snapshot_pools;
 
     struct vkd3d_query_pool active_query_pools[VKD3D_VIRTUAL_QUERY_TYPE_COUNT];
 
@@ -2950,6 +2953,7 @@ struct vkd3d_bounded_descriptor_snapshot
     struct vkd3d_bounded_descriptor_table_plan tables[D3D12_MAX_ROOT_COST];
     /* Packed offsets indexed by shader descriptor-table index, not root parameter. */
     uint32_t table_offsets[D3D12_MAX_ROOT_COST];
+    VkDescriptorSet vk_descriptor_sets[VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS];
     VkCommandBuffer vk_command_buffer;
     struct d3d12_root_signature *root_signature;
     enum vkd3d_pipeline_type pipeline_type;
@@ -2957,6 +2961,15 @@ struct vkd3d_bounded_descriptor_snapshot
     uint32_t resource_descriptor_count;
     uint32_t sampler_descriptor_count;
     bool compute;
+};
+
+#define VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY 32
+
+struct vkd3d_bounded_descriptor_snapshot_pool
+{
+    VkDescriptorPool vk_descriptor_pool;
+    uint32_t snapshot_count;
+    struct vkd3d_bounded_descriptor_snapshot_pool *next;
 };
 
 struct vkd3d_pipeline_bindings

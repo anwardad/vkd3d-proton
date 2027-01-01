@@ -2682,6 +2682,15 @@ static void d3d12_command_allocator_free_resources(struct d3d12_command_allocato
         d3d12_root_signature_dec_ref(allocator->bounded_descriptor_snapshots[i].root_signature);
     }
     allocator->bounded_descriptor_snapshot_count = 0;
+
+    while (allocator->bounded_descriptor_snapshot_pools)
+    {
+        struct vkd3d_bounded_descriptor_snapshot_pool *pool =
+                allocator->bounded_descriptor_snapshot_pools;
+        allocator->bounded_descriptor_snapshot_pools = pool->next;
+        VK_CALL(vkDestroyDescriptorPool(device->vk_device, pool->vk_descriptor_pool, NULL));
+        vkd3d_free(pool);
+    }
 }
 
 static void d3d12_command_allocator_set_name(struct d3d12_command_allocator *allocator, const char *name)
@@ -7876,6 +7885,147 @@ static bool d3d12_command_list_build_bounded_descriptor_table_offsets(
     return true;
 }
 
+static void d3d12_command_allocator_add_bounded_pool_size(VkDescriptorPoolSize *pool_sizes,
+        uint32_t *pool_size_count, VkDescriptorType type, uint32_t descriptor_count)
+{
+    uint32_t i;
+
+    for (i = 0; i < *pool_size_count; i++)
+    {
+        if (pool_sizes[i].type == type)
+        {
+            pool_sizes[i].descriptorCount += descriptor_count;
+            return;
+        }
+    }
+
+    pool_sizes[*pool_size_count].type = type;
+    pool_sizes[*pool_size_count].descriptorCount = descriptor_count;
+    (*pool_size_count)++;
+}
+
+static bool d3d12_command_allocator_create_bounded_snapshot_pool(
+        struct d3d12_command_allocator *allocator,
+        struct vkd3d_bounded_descriptor_snapshot_pool **out_pool)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &allocator->device->vk_procs;
+    const struct vkd3d_bindless_state *bindless_state = &allocator->device->bindless_state;
+    struct vkd3d_bounded_descriptor_snapshot_pool *pool, **tail;
+    VkDescriptorPoolSize pool_sizes[VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS + 1];
+    VkDescriptorPoolCreateInfo pool_info;
+    uint32_t pool_size_count = 0, set_count = bindless_state->legacy.set_count;
+    uint32_t i, capacity = VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY;
+    VkResult vr;
+
+    if (!set_count)
+        return false;
+
+    for (i = 0; i < set_count; i++)
+    {
+        const struct vkd3d_bindless_set_info *set_info = &bindless_state->legacy.set_info[i];
+        uint32_t descriptor_count = set_info->heap_type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+                ? VKD3D_BOUNDED_SAMPLER_DESCRIPTOR_COUNT : VKD3D_BOUNDED_DESCRIPTOR_COUNT;
+        uint32_t extra_count = vkd3d_popcount(set_info->flags & VKD3D_BINDLESS_SET_EXTRA_MASK);
+
+        d3d12_command_allocator_add_bounded_pool_size(pool_sizes, &pool_size_count,
+                set_info->vk_descriptor_type, descriptor_count * capacity);
+
+        /* Extra bindings in bounded legacy layouts are storage buffers. */
+        if (extra_count)
+        {
+            uint32_t extra_descriptors = extra_count;
+
+            if (d3d12_device_use_embedded_mutable_descriptors(allocator->device) &&
+                    set_info->binding_index == 1 &&
+                    allocator->device->device_info.descriptor_buffer_properties.robustStorageBufferDescriptorSize < 64)
+                extra_descriptors = 64 /
+                        allocator->device->device_info.descriptor_buffer_properties.robustStorageBufferDescriptorSize;
+
+            d3d12_command_allocator_add_bounded_pool_size(pool_sizes, &pool_size_count,
+                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, extra_descriptors * capacity);
+        }
+    }
+
+    if (!(pool = vkd3d_calloc(1, sizeof(*pool))))
+        return false;
+
+    memset(&pool_info, 0, sizeof(pool_info));
+    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool_info.maxSets = set_count * capacity;
+    pool_info.poolSizeCount = pool_size_count;
+    pool_info.pPoolSizes = pool_sizes;
+
+    if ((vr = VK_CALL(vkCreateDescriptorPool(allocator->device->vk_device,
+            &pool_info, NULL, &pool->vk_descriptor_pool))) < 0)
+    {
+        WARN("Failed to create bounded snapshot descriptor pool, vr %d.\\n", vr);
+        vkd3d_free(pool);
+        return false;
+    }
+
+    tail = &allocator->bounded_descriptor_snapshot_pools;
+    while (*tail)
+        tail = &(*tail)->next;
+    *tail = pool;
+    *out_pool = pool;
+    return true;
+}
+
+static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
+        struct d3d12_command_allocator *allocator,
+        VkDescriptorSet descriptor_sets[VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS])
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &allocator->device->vk_procs;
+    const struct vkd3d_bindless_state *bindless_state = &allocator->device->bindless_state;
+    VkDescriptorSetLayout layouts[VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS];
+    struct vkd3d_bounded_descriptor_snapshot_pool *pool = allocator->bounded_descriptor_snapshot_pools;
+    VkDescriptorSetAllocateInfo allocate_info;
+    uint32_t set_count = bindless_state->legacy.set_count;
+    uint32_t i;
+    VkResult vr;
+
+    if (!set_count || set_count > VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS)
+        return false;
+
+    for (i = 0; i < set_count; i++)
+        layouts[i] = bindless_state->legacy.set_info[i].vk_set_layout;
+
+    if (!pool || pool->snapshot_count >= VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY)
+    {
+        if (!d3d12_command_allocator_create_bounded_snapshot_pool(allocator, &pool))
+            return false;
+    }
+
+    memset(&allocate_info, 0, sizeof(allocate_info));
+    allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocate_info.descriptorPool = pool->vk_descriptor_pool;
+    allocate_info.descriptorSetCount = set_count;
+    allocate_info.pSetLayouts = layouts;
+
+    if ((vr = VK_CALL(vkAllocateDescriptorSets(allocator->device->vk_device,
+            &allocate_info, descriptor_sets))) < 0)
+    {
+        /* A pool can become fragmented before its nominal set capacity is used. */
+        if ((vr != VK_ERROR_OUT_OF_POOL_MEMORY && vr != VK_ERROR_FRAGMENTED_POOL) ||
+                !d3d12_command_allocator_create_bounded_snapshot_pool(allocator, &pool))
+        {
+            WARN("Failed to allocate bounded snapshot descriptor sets, vr %d.\\n", vr);
+            return false;
+        }
+
+        allocate_info.descriptorPool = pool->vk_descriptor_pool;
+        if ((vr = VK_CALL(vkAllocateDescriptorSets(allocator->device->vk_device,
+                &allocate_info, descriptor_sets))) < 0)
+        {
+            WARN("Failed to allocate bounded snapshot descriptor sets from a fresh pool, vr %d.\\n", vr);
+            return false;
+        }
+    }
+
+    pool->snapshot_count++;
+    return true;
+}
+
 static void d3d12_command_list_capture_bounded_descriptor_snapshot(
         struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
 {
@@ -7904,7 +8054,14 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
         return;
     }
 
-    snapshot = &allocator->bounded_descriptor_snapshots[allocator->bounded_descriptor_snapshot_count++];
+    snapshot = &allocator->bounded_descriptor_snapshots[allocator->bounded_descriptor_snapshot_count];
+    memset(snapshot, 0, sizeof(*snapshot));
+    if (!d3d12_command_allocator_allocate_bounded_snapshot_sets(allocator, snapshot->vk_descriptor_sets))
+    {
+        WARN("Failed to allocate isolated Vulkan descriptor sets for bounded snapshot.\\n");
+        return;
+    }
+
     memcpy(snapshot->tables, bindings->bounded_descriptor_tables, sizeof(snapshot->tables));
     memcpy(snapshot->table_offsets, table_offsets, sizeof(snapshot->table_offsets));
     snapshot->vk_command_buffer = list->cmd.vk_command_buffer;
@@ -7915,6 +8072,7 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
     snapshot->pipeline_type = compute ? VKD3D_PIPELINE_TYPE_COMPUTE : list->active_pipeline_type;
     snapshot->compute = compute;
     d3d12_root_signature_inc_ref(snapshot->root_signature);
+    allocator->bounded_descriptor_snapshot_count++;
 }
 
 static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_command_list *list,
