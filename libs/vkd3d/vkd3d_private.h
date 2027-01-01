@@ -2969,6 +2969,7 @@ struct vkd3d_bounded_descriptor_snapshot_pool
 {
     VkDescriptorPool vk_descriptor_pool;
     uint32_t snapshot_count;
+    bool exhausted;
     struct vkd3d_bounded_descriptor_snapshot_pool *next;
 };
 
