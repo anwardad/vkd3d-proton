@@ -7743,7 +7743,7 @@ static bool d3d12_command_list_build_bounded_descriptor_table_plan(
     struct vkd3d_bounded_descriptor_table_plan *plan;
     uint32_t resource_window_offset = 0;
     uint32_t sampler_window_offset = 0;
-    uint32_t descriptor_count, window_capacity, source_offset;
+    uint32_t descriptor_count, available_descriptor_count, window_capacity, source_offset;
     unsigned int root_parameter_index;
     uint64_t descriptor_table_mask;
     bool sampler, valid = true;
@@ -7787,6 +7787,12 @@ static bool d3d12_command_list_build_bounded_descriptor_table_plan(
                     heap->desc.NumDescriptors - source_offset : 0;
         }
 
+        /* Preserve the declared table extent in the packed layout, but only
+         * read descriptors that exist in the logical source heap. Missing
+         * tail entries remain null in the destination snapshot. */
+        available_descriptor_count = heap && source_offset < heap->desc.NumDescriptors ?
+                min(descriptor_count, heap->desc.NumDescriptors - source_offset) : 0;
+
         if (sampler)
         {
             if (descriptor_count > window_capacity - sampler_window_offset)
@@ -7818,11 +7824,12 @@ static bool d3d12_command_list_build_bounded_descriptor_table_plan(
 
         plan->source_offset = source_offset;
         plan->descriptor_count = descriptor_count;
+        plan->available_descriptor_count = available_descriptor_count;
         plan->active = true;
 
-        TRACE("Bounded table plan: root parameter %u, heap type %u, source %u, window %u, count %u.\n",
+        TRACE("Bounded table plan: root parameter %u, heap type %u, source %u, window %u, count %u, available %u.\n",
                 root_parameter_index, plan->heap_type, plan->source_offset,
-                plan->window_offset, plan->descriptor_count);
+                plan->window_offset, plan->descriptor_count, plan->available_descriptor_count);
     }
 
     bindings->bounded_resource_descriptor_count = resource_window_offset;
@@ -7844,7 +7851,7 @@ static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_comm
     assert(root_signature->descriptor_table_count);
 
     if (!d3d12_command_list_build_bounded_descriptor_table_plan(list, bindings))
-        WARN("Bounded descriptor table plan is not representable; retaining the legacy clamped path for this command.\\n");
+        WARN("Bounded descriptor table plan is not representable; retaining the legacy clamped path for this command.\n");
     descriptor_table_mask = root_signature->descriptor_table_mask;
 
     while (descriptor_table_mask)

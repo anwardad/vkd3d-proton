@@ -2901,6 +2901,7 @@ struct vkd3d_bounded_descriptor_table_plan
     uint32_t source_offset;
     uint32_t window_offset;
     uint32_t descriptor_count;
+    uint32_t available_descriptor_count;
     uint32_t heap_type;
     bool active;
 };
