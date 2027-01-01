@@ -78,53 +78,48 @@ void test_create_descriptor_heap(void)
     refcount = ID3D12DescriptorHeap_Release(heap);
     ok(!refcount, "ID3D12DescriptorHeap has %u references left.\n", refcount);
 
-    /* Exercise the fixed-size legacy descriptor heap boundary when the
-     * diagnostic override is enabled. This catches accidental loss of the
-     * final slot and accidental acceptance of a heap larger than the shader
-     * array can represent. */
+    /* Bounded mode keeps a fixed-size physical Vulkan array, but exposes a
+     * larger logical D3D12 heap backed by CPU-side descriptor metadata. */
     if (bounded)
     {
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        heap_desc.NumDescriptors = 15;
-        heap = NULL;
-        hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
-                &IID_ID3D12DescriptorHeap, (void **)&heap);
-        ok(hr == S_OK, "Failed to create maximum bounded descriptor heap, hr %#x.\\n", (int)hr);
-        if (SUCCEEDED(hr))
-            ID3D12DescriptorHeap_Release(heap);
-
         heap_desc.NumDescriptors = 16;
         heap = NULL;
         hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                 &IID_ID3D12DescriptorHeap, (void **)&heap);
-        ok(hr == E_INVALIDARG, "Expected oversized bounded descriptor heap to fail, hr %#x.\\n", (int)hr);
+        ok(hr == S_OK, "Failed to create 16-entry logical resource heap, hr %#x.\n", (int)hr);
         if (SUCCEEDED(hr))
             ID3D12DescriptorHeap_Release(heap);
 
-        /* Sampler heaps use a separate Vulkan descriptor set and the HD 4000
-         * has 16 per-stage sampler slots, four reserved for static samplers. */
-        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-        heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        heap_desc.NumDescriptors = 12;
+        heap_desc.NumDescriptors = 32;
         heap = NULL;
         hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                 &IID_ID3D12DescriptorHeap, (void **)&heap);
-        ok(hr == S_OK, "Failed to create maximum bounded sampler heap, hr %#x.\\n", (int)hr);
+        ok(hr == S_OK, "Failed to create 32-entry logical resource heap, hr %#x.\n", (int)hr);
         if (SUCCEEDED(hr))
             ID3D12DescriptorHeap_Release(heap);
 
+        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+        heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         heap_desc.NumDescriptors = 13;
         heap = NULL;
         hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                 &IID_ID3D12DescriptorHeap, (void **)&heap);
-        ok(hr == E_INVALIDARG, "Expected oversized bounded sampler heap to fail, hr %#x.\\n", (int)hr);
+        ok(hr == S_OK, "Failed to create 13-entry logical sampler heap, hr %#x.\n", (int)hr);
         if (SUCCEEDED(hr))
             ID3D12DescriptorHeap_Release(heap);
 
-        /* Also write and copy a real sampler into the final slot. This
-         * verifies that the sampler descriptor set and its host-side
-         * metadata are initialized and addressable through slot 11. */
+        heap_desc.NumDescriptors = 32;
+        heap = NULL;
+        hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
+                &IID_ID3D12DescriptorHeap, (void **)&heap);
+        ok(hr == S_OK, "Failed to create 32-entry logical sampler heap, hr %#x.\n", (int)hr);
+        if (SUCCEEDED(hr))
+            ID3D12DescriptorHeap_Release(heap);
+
+        /* Write and copy a sampler into logical slot 12, just beyond the
+         * 12-entry physical Vulkan descriptor array. */
         {
             ID3D12DescriptorHeap *cpu_sampler_heap;
             D3D12_SAMPLER_DESC sampler_desc;
@@ -137,14 +132,14 @@ void test_create_descriptor_heap(void)
             cpu_sampler_heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&cpu_sampler_heap);
-            ok(hr == S_OK, "Failed to create bounded CPU sampler heap, hr %#x.\\n", (int)hr);
+            ok(hr == S_OK, "Failed to create bounded CPU sampler heap, hr %#x.\n", (int)hr);
 
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            heap_desc.NumDescriptors = 12;
+            heap_desc.NumDescriptors = 13;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
-            ok(hr == S_OK, "Failed to recreate maximum bounded sampler heap, hr %#x.\\n", (int)hr);
+            ok(hr == S_OK, "Failed to recreate 13-entry logical sampler heap, hr %#x.\n", (int)hr);
 
             if (SUCCEEDED(hr) && cpu_sampler_heap)
             {
@@ -160,7 +155,7 @@ void test_create_descriptor_heap(void)
                 descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                         D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
-                dst_handle.ptr += (SIZE_T)descriptor_size * 11;
+                dst_handle.ptr += (SIZE_T)descriptor_size * 12;
 
                 ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                         D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
@@ -173,9 +168,8 @@ void test_create_descriptor_heap(void)
         }
 
         heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        /* Exercise a real descriptor write and copy at the final shader-visible
-         * slot. Heap creation alone does not prove that the Vulkan descriptor
-         * array and its host-side metadata both cover index 14. */
+        /* Write and copy a null buffer SRV at logical slot 15, beyond the
+         * 15-entry physical Vulkan descriptor array. */
         {
             ID3D12DescriptorHeap *cpu_heap;
             D3D12_CPU_DESCRIPTOR_HANDLE src_handle, dst_handle;
@@ -188,14 +182,14 @@ void test_create_descriptor_heap(void)
             cpu_heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&cpu_heap);
-            ok(hr == S_OK, "Failed to create bounded source heap, hr %#x.\\n", (int)hr);
+            ok(hr == S_OK, "Failed to create bounded source heap, hr %#x.\n", (int)hr);
 
             heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            heap_desc.NumDescriptors = 15;
+            heap_desc.NumDescriptors = 16;
             heap = NULL;
             hr = ID3D12Device_CreateDescriptorHeap(device, &heap_desc,
                     &IID_ID3D12DescriptorHeap, (void **)&heap);
-            ok(hr == S_OK, "Failed to recreate maximum bounded heap, hr %#x.\\n", (int)hr);
+            ok(hr == S_OK, "Failed to recreate 16-entry logical resource heap, hr %#x.\n", (int)hr);
 
             if (SUCCEEDED(hr) && cpu_heap)
             {
@@ -211,7 +205,7 @@ void test_create_descriptor_heap(void)
                 descriptor_size = ID3D12Device_GetDescriptorHandleIncrementSize(device,
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
-                dst_handle.ptr += (SIZE_T)descriptor_size * 14;
+                dst_handle.ptr += (SIZE_T)descriptor_size * 15;
 
                 ID3D12Device_CopyDescriptorsSimple(device, 1, dst_handle, src_handle,
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);

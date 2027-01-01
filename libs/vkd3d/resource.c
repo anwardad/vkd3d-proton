@@ -4911,7 +4911,7 @@ HRESULT d3d12_resource_create_reserved(struct d3d12_device *device,
     if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
             desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
     {
-        FIXME("Reserved buffer resources are not supported in bounded descriptor mode.\\n");
+        FIXME("Reserved buffer resources are not supported in bounded descriptor mode.\n");
         return E_NOTIMPL;
     }
 
@@ -5087,14 +5087,9 @@ static bool d3d12_desc_split_is_valid(const struct d3d12_desc_split *desc)
     if (desc->offset < count)
         return true;
 
-    WARN("Ignoring descriptor access at invalid heap index %u (heap size %u).\\n",
+    WARN("Ignoring descriptor access at invalid heap index %u (heap size %u).\n",
             desc->offset, count);
     return false;
-}
-
-static bool d3d12_desc_split_is_in_bounded_window(const struct d3d12_desc_split *desc)
-{
-    return desc->offset < d3d12_descriptor_heap_bounded_count(desc->heap);
 }
 
 static unsigned int d3d12_desc_clamp_copy_count(const struct d3d12_desc_split *dst,
@@ -5107,7 +5102,7 @@ static unsigned int d3d12_desc_clamp_copy_count(const struct d3d12_desc_split *d
     unsigned int clamped_count = min(count, min(dst_remaining, src_remaining));
 
     if (clamped_count != count)
-        WARN("Clamping descriptor copy from %u to %u entries to stay within logical descriptor heaps.\\n",
+        WARN("Clamping descriptor copy from %u to %u entries to stay within logical descriptor heaps.\n",
                 count, clamped_count);
 
     return clamped_count;
@@ -5495,7 +5490,7 @@ bool vkd3d_create_acceleration_structure_view(struct d3d12_device *device, const
      * translation and cannot safely provide an address to Vulkan RT APIs. */
     if (device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED)
     {
-        FIXME("Acceleration-structure views are not supported in bounded descriptor mode.\\n");
+        FIXME("Acceleration-structure views are not supported in bounded descriptor mode.\n");
         return false;
     }
 
@@ -11052,7 +11047,7 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
     if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
             d3d12_query_heap_type_is_inline(desc->Type))
     {
-        FIXME("Inline query heaps are not supported in bounded descriptor mode.\\n");
+        FIXME("Inline query heaps are not supported in bounded descriptor mode.\n");
         return E_NOTIMPL;
     }
 
