@@ -5067,6 +5067,180 @@ static unsigned int d3d12_descriptor_heap_bounded_count(const struct d3d12_descr
     return count;
 }
 
+static struct vkd3d_bounded_descriptor_payload *d3d12_descriptor_heap_get_bounded_payload_ptr(
+        struct d3d12_descriptor_heap *heap, uint32_t set_index, uint32_t descriptor_index, bool create)
+{
+    struct vkd3d_bounded_descriptor_payload_page *page;
+    uint32_t page_index;
+
+    if (!heap->bounded_payload_lock_initialized ||
+            set_index >= VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS ||
+            descriptor_index >= heap->desc.NumDescriptors)
+        return NULL;
+
+    page_index = descriptor_index / VKD3D_BOUNDED_DESCRIPTOR_PAYLOAD_PAGE_SIZE;
+
+    pthread_mutex_lock(&heap->bounded_payload_lock);
+    for (page = heap->bounded_payload_pages; page; page = page->next)
+    {
+        if (page->set_index == set_index && page->page_index == page_index)
+            break;
+    }
+
+    if (!page && create)
+    {
+        if ((page = vkd3d_calloc(1, sizeof(*page))))
+        {
+            page->set_index = set_index;
+            page->page_index = page_index;
+            page->next = heap->bounded_payload_pages;
+            heap->bounded_payload_pages = page;
+        }
+    }
+    pthread_mutex_unlock(&heap->bounded_payload_lock);
+
+    if (!page)
+        return NULL;
+
+    return &page->descriptors[descriptor_index % VKD3D_BOUNDED_DESCRIPTOR_PAYLOAD_PAGE_SIZE];
+}
+
+bool d3d12_descriptor_heap_get_bounded_payload(const struct d3d12_descriptor_heap *heap,
+        uint32_t set_index, uint32_t descriptor_index,
+        struct vkd3d_bounded_descriptor_payload *payload)
+{
+    struct vkd3d_bounded_descriptor_payload_page *page;
+    uint32_t page_index;
+    bool valid = false;
+
+    if (!heap->bounded_payload_lock_initialized ||
+            set_index >= VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS ||
+            descriptor_index >= heap->desc.NumDescriptors)
+        return false;
+
+    page_index = descriptor_index / VKD3D_BOUNDED_DESCRIPTOR_PAYLOAD_PAGE_SIZE;
+    pthread_mutex_lock((pthread_mutex_t *)&heap->bounded_payload_lock);
+    for (page = heap->bounded_payload_pages; page; page = page->next)
+    {
+        if (page->set_index == set_index && page->page_index == page_index)
+            break;
+    }
+
+    if (page)
+    {
+        *payload = page->descriptors[descriptor_index % VKD3D_BOUNDED_DESCRIPTOR_PAYLOAD_PAGE_SIZE];
+        valid = payload->valid;
+    }
+    pthread_mutex_unlock((pthread_mutex_t *)&heap->bounded_payload_lock);
+
+    return valid;
+}
+
+static void d3d12_descriptor_heap_store_bounded_payload(
+        struct d3d12_descriptor_heap *heap, uint32_t set_index,
+        const VkWriteDescriptorSet *write, uint32_t element)
+{
+    struct vkd3d_bounded_descriptor_payload *payload;
+    uint32_t descriptor_index = write->dstArrayElement + element;
+
+    payload = d3d12_descriptor_heap_get_bounded_payload_ptr(heap, set_index, descriptor_index, true);
+    if (!payload)
+        return;
+
+    memset(payload, 0, sizeof(*payload));
+    payload->descriptor_type = write->descriptorType;
+
+    switch (write->descriptorType)
+    {
+        case VK_DESCRIPTOR_TYPE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+            if (write->pImageInfo)
+                payload->info.image = write->pImageInfo[element];
+            break;
+
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+            if (write->pBufferInfo)
+                payload->info.buffer = write->pBufferInfo[element];
+            break;
+
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+            if (write->pTexelBufferView)
+                payload->info.buffer_view = write->pTexelBufferView[element];
+            break;
+
+        default:
+            /* Acceleration-structure and mutable descriptor payloads need
+             * their dedicated pNext representations. Do not cache them as
+             * one of the simple descriptor unions above. */
+            return;
+    }
+
+    payload->valid = true;
+}
+
+static void d3d12_descriptor_heap_capture_bounded_payloads(
+        struct d3d12_descriptor_heap *heap, uint32_t write_count, const VkWriteDescriptorSet *writes)
+{
+    uint32_t i, set_index, element;
+
+    if (!heap->bounded_payload_lock_initialized)
+        return;
+
+    for (i = 0; i < write_count; i++)
+    {
+        for (set_index = 0; set_index < VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS; set_index++)
+        {
+            if (heap->sets[set_index].vk_descriptor_set == writes[i].dstSet &&
+                    writes[i].dstSet != VK_NULL_HANDLE)
+                break;
+        }
+
+        if (set_index == VKD3D_MAX_BINDLESS_DESCRIPTOR_SETS)
+            continue;
+
+        for (element = 0; element < writes[i].descriptorCount; element++)
+            d3d12_descriptor_heap_store_bounded_payload(heap, set_index, &writes[i], element);
+    }
+}
+
+static void d3d12_descriptor_heap_copy_bounded_payloads(
+        struct d3d12_descriptor_heap *dst_heap, uint32_t dst_index,
+        const struct d3d12_descriptor_heap *src_heap, uint32_t src_index,
+        uint32_t set_info_mask)
+{
+    const struct vkd3d_bindless_set_info *set_info;
+    struct vkd3d_bounded_descriptor_payload payload;
+    uint32_t i;
+
+    if (!dst_heap->bounded_payload_lock_initialized || !src_heap->bounded_payload_lock_initialized)
+        return;
+
+    while (set_info_mask)
+    {
+        i = vkd3d_bitmask_iter32(&set_info_mask);
+        if (i >= dst_heap->device->bindless_state.legacy.set_count)
+            continue;
+
+        set_info = &dst_heap->device->bindless_state.legacy.set_info[i];
+        if (!d3d12_descriptor_heap_get_bounded_payload(src_heap, set_info->set_index,
+                src_index, &payload))
+            continue;
+
+        {
+            struct vkd3d_bounded_descriptor_payload *dst_payload =
+                    d3d12_descriptor_heap_get_bounded_payload_ptr(dst_heap,
+                            set_info->set_index, dst_index, true);
+            if (dst_payload)
+                *dst_payload = payload;
+        }
+    }
+}
+
 static unsigned int d3d12_descriptor_heap_logical_count(const struct d3d12_descriptor_heap *heap)
 {
     /* Both CPU-only and shader-visible D3D12 heaps retain their full logical
@@ -5126,6 +5300,10 @@ static void d3d12_descriptor_heap_update_descriptor_sets(struct d3d12_descriptor
     uint32_t bounded_count = d3d12_descriptor_heap_bounded_count(heap);
     uint32_t i, valid_count = 0;
 
+    /* Preserve the logical descriptor values before dropping writes that do
+     * not fit in the physical Vulkan array. */
+    d3d12_descriptor_heap_capture_bounded_payloads(heap, write_count, writes);
+
     if ((heap->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
             !d3d12_device_uses_descriptor_buffers(heap->device))
     {
@@ -5176,6 +5354,8 @@ void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descript
      * first bounded window. */
     *dst.types = *src.types;
     *dst.view = *src.view;
+    d3d12_descriptor_heap_copy_bounded_payloads(dst.heap, dst.offset,
+            src.heap, src.offset, src.types->set_info_mask);
 
     if (flags & VKD3D_DESCRIPTOR_FLAG_RAW_VA_AUX_BUFFER)
     {
@@ -5284,6 +5464,10 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
     /* Preserve the complete logical heap image first. */
     memcpy(dst.view, src.view, sizeof(*dst.view) * count);
     memcpy(dst.types, src.types, sizeof(*dst.types) * count);
+
+    for (i = 0; i < count; i++)
+        d3d12_descriptor_heap_copy_bounded_payloads(dst.heap, dst.offset + i,
+                src.heap, src.offset + i, src.types[i].set_info_mask);
 
     if (heap_type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
     {
@@ -10497,6 +10681,19 @@ static HRESULT d3d12_descriptor_heap_init(struct d3d12_descriptor_heap *descript
     descriptor_heap->device = device;
     descriptor_heap->desc = *desc;
 
+    if ((device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            !d3d12_device_uses_descriptor_buffers(device) &&
+            (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+                    desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER))
+    {
+        if (pthread_mutex_init(&descriptor_heap->bounded_payload_lock, NULL))
+        {
+            WARN("Failed to initialize bounded descriptor payload lock.\\n");
+            return E_FAIL;
+        }
+        descriptor_heap->bounded_payload_lock_initialized = true;
+    }
+
     if (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
         descriptor_heap->gpu_va = d3d12_device_get_descriptor_heap_gpu_va(device, desc->Type);
 
@@ -10780,6 +10977,20 @@ void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap
 {
     const struct vkd3d_vk_device_procs *vk_procs = &descriptor_heap->device->vk_procs;
     struct d3d12_device *device = descriptor_heap->device;
+    struct vkd3d_bounded_descriptor_payload_page *page, *next_page;
+
+    for (page = descriptor_heap->bounded_payload_pages; page; page = next_page)
+    {
+        next_page = page->next;
+        vkd3d_free(page);
+    }
+    descriptor_heap->bounded_payload_pages = NULL;
+
+    if (descriptor_heap->bounded_payload_lock_initialized)
+    {
+        pthread_mutex_destroy(&descriptor_heap->bounded_payload_lock);
+        descriptor_heap->bounded_payload_lock_initialized = false;
+    }
 
 #ifndef VKD3D_NO_TRACE_MESSAGES
     if (descriptor_heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||

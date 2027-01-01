@@ -1667,6 +1667,30 @@ struct d3d12_descriptor_heap_set
     pfn_vkd3d_host_mapping_copy_template_single copy_template_single;
 };
 
+#define VKD3D_BOUNDED_DESCRIPTOR_PAYLOAD_PAGE_SIZE 64
+
+/* CPU-side Vulkan descriptor payloads for logical entries outside the fixed
+ * physical descriptor arrays. Pages are allocated only for written entries. */
+struct vkd3d_bounded_descriptor_payload
+{
+    VkDescriptorType descriptor_type;
+    bool valid;
+    union
+    {
+        VkDescriptorImageInfo image;
+        VkDescriptorBufferInfo buffer;
+        VkBufferView buffer_view;
+    } info;
+};
+
+struct vkd3d_bounded_descriptor_payload_page
+{
+    struct vkd3d_bounded_descriptor_payload_page *next;
+    uint32_t set_index;
+    uint32_t page_index;
+    struct vkd3d_bounded_descriptor_payload descriptors[VKD3D_BOUNDED_DESCRIPTOR_PAYLOAD_PAGE_SIZE];
+};
+
 struct d3d12_descriptor_heap
 {
     /* Used by special optimizations where we can take advantage of knowledge of the binding model
@@ -1679,6 +1703,11 @@ struct d3d12_descriptor_heap
 
     /* Incremented whenever logical descriptor contents are modified. */
     uint64_t mutation_version;
+
+    /* Sparse payload mirror used to rebuild bounded descriptor windows at submit. */
+    pthread_mutex_t bounded_payload_lock;
+    bool bounded_payload_lock_initialized;
+    struct vkd3d_bounded_descriptor_payload_page *bounded_payload_pages;
 
     uint64_t gpu_va;
     D3D12_DESCRIPTOR_HEAP_DESC desc;
@@ -1741,6 +1770,9 @@ static inline uint64_t d3d12_descriptor_heap_get_mutation_version(const struct d
 HRESULT d3d12_descriptor_heap_create(struct d3d12_device *device,
         const D3D12_DESCRIPTOR_HEAP_DESC *desc, struct d3d12_descriptor_heap **descriptor_heap);
 void d3d12_descriptor_heap_cleanup(struct d3d12_descriptor_heap *descriptor_heap);
+bool d3d12_descriptor_heap_get_bounded_payload(const struct d3d12_descriptor_heap *heap,
+        uint32_t set_index, uint32_t descriptor_index,
+        struct vkd3d_bounded_descriptor_payload *payload);
 bool d3d12_descriptor_heap_require_padding_descriptors(struct d3d12_device *device);
 void d3d12_descriptor_heap_inc_ref(struct d3d12_descriptor_heap *heap);
 void d3d12_descriptor_heap_dec_ref(struct d3d12_descriptor_heap *heap);
