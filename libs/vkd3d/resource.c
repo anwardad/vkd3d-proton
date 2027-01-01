@@ -5574,6 +5574,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap_byte_offset(struct 
     view->range = size;
     view->dxgi_format = raw ? DXGI_FORMAT_UNKNOWN : view_format;
     view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
+    view->view = NULL;
 }
 
 static void vkd3d_get_metadata_buffer_view_for_resource_heap(struct d3d12_device *device,
@@ -5590,6 +5591,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_heap(struct d3d12_device
     view->range = size * element_size;
     view->dxgi_format = raw ? DXGI_FORMAT_UNKNOWN : view_format;
     view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
+    view->view = NULL;
 }
 
 static void vkd3d_get_metadata_buffer_view_for_resource_legacy_byte_offset(struct d3d12_device *device,
@@ -5609,6 +5611,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy_byte_offset(struc
     view->range = size;
     view->dxgi_format = view_format;
     view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
+    view->view = NULL;
 
     /* If we would need an SSBO offset buffer for whatever reason, just fallback to a typed view instead. */
     if (view_format == DXGI_FORMAT_UNKNOWN)
@@ -5630,6 +5633,7 @@ static void vkd3d_get_metadata_buffer_view_for_resource_legacy(struct d3d12_devi
     view->range = size * element_size;
     view->dxgi_format = view_format;
     view->flags = VKD3D_DESCRIPTOR_FLAG_BUFFER_VA_RANGE | VKD3D_DESCRIPTOR_FLAG_NON_NULL;
+    view->view = NULL;
 
     /* If we would need an SSBO offset buffer for whatever reason, just fallback to a typed view instead. */
     if (view_format == DXGI_FORMAT_UNKNOWN && (view->va & 3) == 0)
@@ -7069,6 +7073,7 @@ static void vkd3d_create_buffer_srv(vkd3d_cpu_descriptor_va_t desc_va,
                     &bound_range, &view))
                 return;
 
+            d.view->info.buffer.view = view;
             descriptor_info[vk_write_count].buffer_view = view ? view->vk_buffer_view : VK_NULL_HANDLE;
             vkd3d_init_write_descriptor_set(&vk_write[vk_write_count], &d, binding,
                     vk_descriptor_type, &descriptor_info[vk_write_count]);
@@ -8156,6 +8161,7 @@ static void vkd3d_create_buffer_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3
                     desc->Buffer.StructureByteStride, &bound_range, &view))
                 return;
 
+            d.view->info.buffer.view = view;
             descriptor_info[vk_write_count].buffer_view = view ? view->vk_buffer_view : VK_NULL_HANDLE;
 
             vkd3d_init_write_descriptor_set(&vk_write[vk_write_count], &d, binding,
