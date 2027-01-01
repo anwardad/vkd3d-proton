@@ -156,6 +156,7 @@ void test_create_descriptor_heap(void)
                 ID3D12Device_CreateSampler(device, &sampler_desc, src_handle);
                 src_handle.ptr += descriptor_size;
                 ID3D12Device_CreateSampler(device, &sampler_desc, src_handle);
+                src_handle.ptr -= descriptor_size; /* Start range copy at logical slot 11. */
 
                 dst_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
                 high_handle = dst_handle;
