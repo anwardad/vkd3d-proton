@@ -1876,7 +1876,7 @@ void test_bounded_raw_uav_first_element(void)
     ID3D12Resource *output;
     const char *config = getenv("VKD3D_CONFIG");
     unsigned int descriptor_index_base =
-            config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
+            config && strstr(config, "force_bounded_descriptor_heap") ? 254 : 0;
     const uint32_t initial_values[4] = {0, 0, 0, 0};
     struct resource_readback rb;
     struct test_context context;
@@ -1919,9 +1919,10 @@ void test_bounded_raw_uav_first_element(void)
     context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
             execute_indirect_multi_dispatch_dxbc);
 
-    /* Copy raw UAV descriptors with distinct offsets from a CPU-only heap
-     * into the high shader-visible window. Then overwrite the sources to make
-     * sure the destination owns the copied offset sideband metadata. */
+    /* Copy raw UAV descriptors with distinct offsets from a CPU-only heap.
+     * In bounded mode, destination slots 254-256 cross the sparse logical
+     * descriptor-page boundary at 256. Overwrite sources afterward to verify
+     * that copied offset sideband metadata is owned by the destination. */
     cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3);
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
             descriptor_index_base + 3);
