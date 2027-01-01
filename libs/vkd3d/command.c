@@ -8344,11 +8344,45 @@ static bool d3d12_command_allocator_materialize_bounded_descriptor_snapshot(
     return true;
 }
 
+static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
+        unsigned int command_list_count, ID3D12CommandList * const *command_lists)
+{
+    struct d3d12_command_allocator *allocator;
+    struct d3d12_command_list *cmd_list;
+    const struct vkd3d_bounded_descriptor_snapshot *snapshot;
+    size_t snapshot_index;
+    unsigned int i, iter;
+    bool submitted;
+
+    for (i = 0; i < command_list_count; i++)
+    {
+        cmd_list = d3d12_command_list_from_iface(command_lists[i]);
+        allocator = cmd_list->submit_allocator;
+
+        for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
+        {
+            snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
+            submitted = snapshot->vk_command_buffer == cmd_list->cmd.vk_command_buffer;
+
+            for (iter = 0; !submitted && iter < cmd_list->cmd.iteration_count; iter++)
+                submitted = snapshot->vk_command_buffer == cmd_list->cmd.iterations[iter].vk_command_buffer;
+
+            if (submitted && !d3d12_command_allocator_materialize_bounded_descriptor_snapshot(
+                    allocator, snapshot))
+                return false;
+        }
+    }
+
+    return true;
+}
+
 static void d3d12_command_list_capture_bounded_descriptor_snapshot(
         struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
 {
     struct d3d12_command_allocator *allocator = list->allocator;
+    const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
     struct vkd3d_bounded_descriptor_snapshot *snapshot;
+    const struct d3d12_bind_point_layout *bind_point_layout;
     uint32_t table_offsets[D3D12_MAX_ROOT_COST];
 
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
@@ -8389,6 +8423,16 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
     snapshot->root_signature = (struct d3d12_root_signature *)bindings->root_signature;
     snapshot->pipeline_type = compute ? VKD3D_PIPELINE_TYPE_COMPUTE : list->active_pipeline_type;
     snapshot->compute = compute;
+
+    /* Bind the isolated descriptor sets at this draw/dispatch boundary.
+     * Their contents are filled immediately before queue submission, after
+     * descriptor writes made following command-list Close have been observed. */
+    bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature, snapshot->pipeline_type);
+    VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer,
+            vk_bind_point_from_pipeline_type(snapshot->pipeline_type),
+            bind_point_layout->vk_pipeline_layout, 0, bindless_state->legacy.set_count,
+            snapshot->vk_descriptor_sets, 0, NULL));
+
     d3d12_root_signature_inc_ref(snapshot->root_signature);
     allocator->bounded_descriptor_snapshot_count++;
 }
@@ -8413,7 +8457,11 @@ static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_comm
     {
         root_parameter_index = vkd3d_bitmask_iter64(&descriptor_table_mask);
         table = root_signature_get_descriptor_table(root_signature, root_parameter_index);
-        table_offsets[table->table_index] = bindings->descriptor_tables[root_parameter_index];
+        table_offsets[table->table_index] =
+                bindings->bounded_descriptor_plan_valid &&
+                bindings->bounded_descriptor_tables[root_parameter_index].active
+                ? bindings->bounded_descriptor_tables[root_parameter_index].window_offset
+                : bindings->descriptor_tables[root_parameter_index];
 
 #ifdef VKD3D_ENABLE_BREADCRUMBS
         if (root_signature->descriptor_table_mask_sampler & (1ull << root_parameter_index))
@@ -8746,7 +8794,10 @@ static void d3d12_command_list_fetch_root_parameter_uniform_block_data(struct d3
         root_parameter_index = vkd3d_bitmask_iter64(&descriptor_table_mask);
         table = root_signature_get_descriptor_table(root_signature, root_parameter_index);
         dst_data->root_constants[first_table_offset + table->table_index] =
-                bindings->descriptor_tables[root_parameter_index];
+                bindings->bounded_descriptor_plan_valid &&
+                bindings->bounded_descriptor_tables[root_parameter_index].active
+                ? bindings->bounded_descriptor_tables[root_parameter_index].window_offset
+                : bindings->descriptor_tables[root_parameter_index];
     }
 }
 
@@ -25156,6 +25207,22 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_ExecuteCommandLists(ID3D12CommandQue
         buffer = &buffers[cmd_submit_count++];
         buffer->sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
         buffer->commandBuffer = command_queue->vkd3d_queue->barrier_command_buffer;
+    }
+
+    if ((command_queue->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            !d3d12_command_queue_materialize_bounded_descriptor_snapshots(command_list_count, command_lists))
+    {
+        d3d12_device_mark_as_removed(command_queue->device, E_FAIL,
+                "Failed to materialize bounded descriptor snapshots before queue submission.\n");
+        vkd3d_free(allocators);
+        vkd3d_free(buffers);
+        vkd3d_free(cmd_cost);
+#ifdef VKD3D_ENABLE_BREADCRUMBS
+        vkd3d_free(breadcrumb_indices);
+#endif
+        vkd3d_queue_timeline_trace_complete_execute(&command_queue->device->queue_timeline_trace,
+                NULL, timeline_cookie);
+        return;
     }
 
     if (command_list_count == 1 && num_transitions != 0)
