@@ -5176,7 +5176,6 @@ void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descript
      * first bounded window. */
     *dst.types = *src.types;
     *dst.view = *src.view;
-    d3d12_descriptor_heap_mark_modified(dst.heap);
 
     if (flags & VKD3D_DESCRIPTOR_FLAG_RAW_VA_AUX_BUFFER)
     {
@@ -5193,6 +5192,8 @@ void d3d12_desc_copy_single(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descript
         if (src_buffer_ranges && dst_buffer_ranges)
             dst_buffer_ranges[dst.offset] = src_buffer_ranges[src.offset];
     }
+
+    d3d12_descriptor_heap_mark_modified(dst.heap);
 
     if (!copy_vk)
         return;
@@ -5283,7 +5284,6 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
     /* Preserve the complete logical heap image first. */
     memcpy(dst.view, src.view, sizeof(*dst.view) * count);
     memcpy(dst.types, src.types, sizeof(*dst.types) * count);
-    d3d12_descriptor_heap_mark_modified(dst.heap);
 
     if (heap_type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
     {
@@ -5300,6 +5300,8 @@ void d3d12_desc_copy_range(vkd3d_cpu_descriptor_va_t dst_va, vkd3d_cpu_descripto
                 memcpy(dst_ranges + dst.offset, src_ranges + src.offset, sizeof(*dst_ranges) * count);
         }
     }
+
+    d3d12_descriptor_heap_mark_modified(dst.heap);
 
     if (!physical_count)
         return;
@@ -6182,7 +6184,6 @@ static void d3d12_descriptor_heap_write_null_descriptor_template(vkd3d_cpu_descr
     desc.types->set_info_mask = null_descriptor_template->set_info_mask;
     desc.types->current_null_type = vk_mutable_descriptor_type;
     memset(desc.view, 0, sizeof(*desc.view));
-    d3d12_descriptor_heap_mark_modified(desc.heap);
 
     if (num_writes == 1)
     {
@@ -6196,6 +6197,7 @@ static void d3d12_descriptor_heap_write_null_descriptor_template(vkd3d_cpu_descr
     va = desc.heap->raw_va_aux_buffer.host_ptr;
     if (va)
         va[offset] = 0;
+    d3d12_descriptor_heap_mark_modified(desc.heap);
 
     /* Notify descriptor QA that we have a universal null descriptor. */
     vkd3d_descriptor_debug_write_descriptor(desc.heap->descriptor_heap_info.host_ptr,
@@ -6350,8 +6352,6 @@ void d3d12_desc_create_cbv(vkd3d_cpu_descriptor_va_t desc_va,
     if (!d3d12_desc_split_is_valid(&d))
         return;
 
-    d3d12_descriptor_heap_mark_modified(d.heap);
-
     info_index = vkd3d_bindless_state_find_set_info_index_fast(device,
             VKD3D_BINDLESS_STATE_INFO_INDEX_MUTABLE_SPLIT_RAW,
             VKD3D_BINDLESS_SET_CBV);
@@ -6455,6 +6455,7 @@ void d3d12_desc_create_cbv(vkd3d_cpu_descriptor_va_t desc_va,
                     VKD3D_DESCRIPTOR_QA_TYPE_UNIFORM_BUFFER_BIT :
                     VKD3D_DESCRIPTOR_QA_TYPE_STORAGE_BUFFER_BIT,
             d.view->qa_cookie);
+    d3d12_descriptor_heap_mark_modified(d.heap);
 }
 
 static unsigned int vkd3d_view_flags_from_d3d12_buffer_srv_flags(D3D12_BUFFER_SRV_FLAGS flags)
@@ -7617,16 +7618,16 @@ void d3d12_desc_create_srv(vkd3d_cpu_descriptor_va_t desc_va,
         return;
     }
 
+    if (is_buffer)
+        vkd3d_create_buffer_srv(desc_va, device, resource, desc);
+    else
+        vkd3d_create_texture_srv(desc_va, device, resource, desc);
+
     {
         struct d3d12_desc_split d = d3d12_desc_decode_va(desc_va);
         if (d3d12_desc_split_is_valid(&d))
             d3d12_descriptor_heap_mark_modified(d.heap);
     }
-
-    if (is_buffer)
-        vkd3d_create_buffer_srv(desc_va, device, resource, desc);
-    else
-        vkd3d_create_texture_srv(desc_va, device, resource, desc);
 }
 
 static unsigned int vkd3d_view_flags_from_d3d12_buffer_uav_flags(D3D12_BUFFER_UAV_FLAGS flags)
@@ -8565,16 +8566,16 @@ void d3d12_desc_create_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3d12_devic
     if (counter_resource && (!resource || !is_buffer))
         FIXME("Ignoring counter resource %p.\n", counter_resource);
 
+    if (is_buffer)
+        vkd3d_create_buffer_uav(desc_va, device, resource, counter_resource, desc);
+    else
+        vkd3d_create_texture_uav(desc_va, device, resource, desc);
+
     {
         struct d3d12_desc_split d = d3d12_desc_decode_va(desc_va);
         if (d3d12_desc_split_is_valid(&d))
             d3d12_descriptor_heap_mark_modified(d.heap);
     }
-
-    if (is_buffer)
-        vkd3d_create_buffer_uav(desc_va, device, resource, counter_resource, desc);
-    else
-        vkd3d_create_texture_uav(desc_va, device, resource, desc);
 }
 
 bool vkd3d_create_raw_buffer_view(struct d3d12_device *device,
@@ -9004,8 +9005,6 @@ void d3d12_desc_create_sampler(vkd3d_cpu_descriptor_va_t desc_va,
     if (!d3d12_desc_split_is_valid(&d))
         return;
 
-    d3d12_descriptor_heap_mark_modified(d.heap);
-
     key.view_type = VKD3D_VIEW_TYPE_SAMPLER;
     key.u.sampler = *desc;
 
@@ -9049,6 +9048,7 @@ void d3d12_desc_create_sampler(vkd3d_cpu_descriptor_va_t desc_va,
     vkd3d_descriptor_debug_write_descriptor(d.heap->descriptor_heap_info.host_ptr,
             d.heap->cookie, d.offset,
             VKD3D_DESCRIPTOR_QA_TYPE_SAMPLER_BIT, d.view->qa_cookie);
+    d3d12_descriptor_heap_mark_modified(d.heap);
 }
 
 /* RTVs */
