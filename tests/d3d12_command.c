@@ -1939,11 +1939,13 @@ void test_bounded_raw_uav_first_element(void)
         uav_desc.Buffer.FirstElement = i;
         ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
                 get_cpu_descriptor_handle(&context, cpu_heap, source_index));
-        ID3D12Device_CopyDescriptorsSimple(context.device, 1,
-                get_cpu_descriptor_handle(&context, heap, descriptor_index),
-                get_cpu_descriptor_handle(&context, cpu_heap, source_index),
-                D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     }
+
+    /* Exercise the contiguous metadata memcpy for all three descriptors. */
+    ID3D12Device_CopyDescriptorsSimple(context.device, 3,
+            get_cpu_descriptor_handle(&context, heap, descriptor_index_base),
+            get_cpu_descriptor_handle(&context, cpu_heap, 0),
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
     /* The copied GPU descriptors must retain FirstElement 1, 2, and 3 even
      * after every CPU source descriptor has been rewritten to element 0. */
