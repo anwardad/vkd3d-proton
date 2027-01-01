@@ -9,7 +9,7 @@ jobs:
 
     steps:
     - name: Install dependencies
-      run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm vulkan-icd-loader vulkan-swrast cmake ninja python
+      run: pacman -Syu --needed --noconfirm git meson mingw-w64-gcc clang glslang wine xcb-util xcb-util-keysyms xcb-util-wm vulkan-icd-loader vulkan-swrast vulkan-validation-layers cmake ninja python
 
     - name: Checkout code
       uses: actions/checkout@v7
@@ -195,6 +195,8 @@ jobs:
     - name: Run bounded compute descriptor-table updates on Lavapipe
       run: |
         export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+        export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+        export MESA_DEBUG=1
         export VKD3D_CONFIG=force_bounded_descriptor_heap
         export VKD3D_TEST_MATCH=test_update_compute_descriptor_tables
         ./build-native-gcc-x64/tests/d3d12
