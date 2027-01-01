@@ -2676,6 +2676,11 @@ static void d3d12_command_allocator_free_resources(struct d3d12_command_allocato
         d3d12_descriptor_heap_free_meta_index(allocator->meta_allocs[i].heap, allocator->meta_allocs[i].index);
     }
     allocator->meta_allocs_count = 0;
+
+    for (i = 0; i < allocator->bounded_descriptor_snapshot_count; i++)
+    {
+        d3d12_root_signature_dec_ref(allocator->bounded_descriptor_snapshots[i].root_signature);
+    }
     allocator->bounded_descriptor_snapshot_count = 0;
 }
 
@@ -7851,7 +7856,8 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
     struct vkd3d_bounded_descriptor_snapshot *snapshot;
 
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
-            !bindings->bounded_descriptor_plan_valid || !bindings->descriptor_table_set_mask)
+            !bindings->bounded_descriptor_plan_valid || !bindings->descriptor_table_set_mask ||
+            !bindings->root_signature)
         return;
 
     if (!vkd3d_array_reserve((void **)&allocator->bounded_descriptor_snapshots,
@@ -7868,7 +7874,10 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
     snapshot->table_mask = bindings->descriptor_table_set_mask;
     snapshot->resource_descriptor_count = bindings->bounded_resource_descriptor_count;
     snapshot->sampler_descriptor_count = bindings->bounded_sampler_descriptor_count;
+    snapshot->root_signature = (struct d3d12_root_signature *)bindings->root_signature;
+    snapshot->pipeline_type = compute ? VKD3D_PIPELINE_TYPE_COMPUTE : list->active_pipeline_type;
     snapshot->compute = compute;
+    d3d12_root_signature_inc_ref(snapshot->root_signature);
 }
 
 static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_command_list *list,
