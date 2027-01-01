@@ -8380,6 +8380,7 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
         struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
 {
     struct d3d12_command_allocator *allocator = list->allocator;
+    const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
     const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
     struct vkd3d_bounded_descriptor_snapshot *snapshot;
     const struct d3d12_bind_point_layout *bind_point_layout;
