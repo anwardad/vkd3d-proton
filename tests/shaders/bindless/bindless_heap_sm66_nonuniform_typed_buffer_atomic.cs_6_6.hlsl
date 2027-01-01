@@ -9,4 +9,9 @@ void main(uint3 id : SV_DispatchThreadID)
 
     uint previous;
     InterlockedCompareExchange(destination[id.x], value, value + 7, previous);
+
+    /* A mismatched comparison must leave the value written by the first
+     * compare-exchange untouched. */
+    uint rejected_previous;
+    InterlockedCompareExchange(destination[id.x], value, value + 13, rejected_previous);
 }
