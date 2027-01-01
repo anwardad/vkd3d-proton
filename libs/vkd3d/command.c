@@ -2787,6 +2787,7 @@ static ULONG d3d12_command_allocator_dec_ref(struct d3d12_command_allocator *all
         vkd3d_free(allocator->pipelines);
         vkd3d_free(allocator->descriptor_heaps);
         vkd3d_free(allocator->meta_allocs);
+        vkd3d_free(allocator->bounded_descriptor_snapshots);
 
         if (VKD3D_CONFIG_FLAG_IS_SET(RECYCLE_COMMAND_POOLS))
         {
