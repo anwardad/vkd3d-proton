@@ -2065,6 +2065,12 @@ void test_copy_descriptors_range_sizes(void)
     ID3D12Device_CopyDescriptors(device, 1, dst_handles, NULL,
             1, src_handles, NULL, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
+    /* The destination descriptors must own copies of the source values.
+     * Overwrite both CPU source slots after the copies and verify that
+     * the high logical destination slots still render the original colors. */
+    ID3D12Device_CreateShaderResourceView(device, blue_texture, NULL, green_handle);
+    ID3D12Device_CreateShaderResourceView(device, green_texture, NULL, blue_handle);
+
     ID3D12GraphicsCommandList_ClearRenderTargetView(command_list, context.rtv, white, 0, NULL);
 
     ID3D12GraphicsCommandList_OMSetRenderTargets(command_list, 1, &context.rtv, false, NULL);
