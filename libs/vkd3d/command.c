@@ -7871,6 +7871,7 @@ static void d3d12_command_list_capture_bounded_descriptor_snapshot(
 
     snapshot = &allocator->bounded_descriptor_snapshots[allocator->bounded_descriptor_snapshot_count++];
     memcpy(snapshot->tables, bindings->bounded_descriptor_tables, sizeof(snapshot->tables));
+    snapshot->vk_command_buffer = list->cmd.vk_command_buffer;
     snapshot->table_mask = bindings->descriptor_table_set_mask;
     snapshot->resource_descriptor_count = bindings->bounded_resource_descriptor_count;
     snapshot->sampler_descriptor_count = bindings->bounded_sampler_descriptor_count;

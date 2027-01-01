@@ -2916,6 +2916,7 @@ struct vkd3d_bounded_descriptor_table_plan
 struct vkd3d_bounded_descriptor_snapshot
 {
     struct vkd3d_bounded_descriptor_table_plan tables[D3D12_MAX_ROOT_COST];
+    VkCommandBuffer vk_command_buffer;
     struct d3d12_root_signature *root_signature;
     enum vkd3d_pipeline_type pipeline_type;
     uint64_t table_mask;
