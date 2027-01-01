@@ -1863,6 +1863,109 @@ void test_execute_indirect_multi_dispatch(void)
     destroy_test_context(&context);
 }
 
+
+void test_bounded_execute_indirect_dispatch_descriptor_table(void)
+{
+    D3D12_DESCRIPTOR_RANGE descriptor_range;
+    D3D12_ROOT_PARAMETER root_parameter;
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    D3D12_INDIRECT_ARGUMENT_DESC argument_desc;
+    D3D12_COMMAND_SIGNATURE_DESC command_signature_desc;
+    D3D12_DISPATCH_ARGUMENTS dispatch_arguments = {2, 3, 4};
+    ID3D12CommandSignature *command_signature;
+    ID3D12DescriptorHeap *heap;
+    ID3D12GraphicsCommandList *command_list;
+    ID3D12Resource *output, *argument_buffer;
+    const char *config = getenv("VKD3D_CONFIG");
+    unsigned int descriptor_index_base =
+            config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
+    const uint32_t initial_value = 0;
+    struct resource_readback rb;
+    struct test_context context;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
+    uint32_t value;
+    HRESULT hr;
+
+#include "shaders/command/headers/execute_indirect_multi_dispatch.h"
+
+    if (!init_compute_test_context(&context))
+        return;
+    command_list = context.list;
+
+    memset(&descriptor_range, 0, sizeof(descriptor_range));
+    descriptor_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    descriptor_range.NumDescriptors = 1;
+    descriptor_range.BaseShaderRegister = 0;
+    descriptor_range.RegisterSpace = 0;
+    descriptor_range.OffsetInDescriptorsFromTableStart = 0;
+
+    memset(&root_parameter, 0, sizeof(root_parameter));
+    root_parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_parameter.DescriptorTable.NumDescriptorRanges = 1;
+    root_parameter.DescriptorTable.pDescriptorRanges = &descriptor_range;
+    root_parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    memset(&root_signature_desc, 0, sizeof(root_signature_desc));
+    root_signature_desc.NumParameters = 1;
+    root_signature_desc.pParameters = &root_parameter;
+    hr = create_root_signature(context.device, &root_signature_desc, &context.root_signature);
+    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\\n", (int)hr);
+
+    context.pipeline_state = create_compute_pipeline_state(context.device, context.root_signature,
+            execute_indirect_multi_dispatch_dxbc);
+
+    output = create_default_buffer(context.device, sizeof(initial_value),
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(output, 0, sizeof(initial_value), &initial_value, context.queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, output,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            descriptor_index_base + 1);
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Buffer.FirstElement = 0;
+    uav_desc.Buffer.NumElements = 1;
+    uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+    cpu_handle = get_cpu_descriptor_handle(&context, heap, descriptor_index_base);
+    ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc, cpu_handle);
+
+    argument_buffer = create_upload_buffer(context.device, sizeof(dispatch_arguments), &dispatch_arguments);
+    memset(&argument_desc, 0, sizeof(argument_desc));
+    argument_desc.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    memset(&command_signature_desc, 0, sizeof(command_signature_desc));
+    command_signature_desc.ByteStride = sizeof(dispatch_arguments);
+    command_signature_desc.NumArgumentDescs = 1;
+    command_signature_desc.pArgumentDescs = &argument_desc;
+    hr = ID3D12Device_CreateCommandSignature(context.device, &command_signature_desc, NULL,
+            &IID_ID3D12CommandSignature, (void **)&command_signature);
+    ok(SUCCEEDED(hr), "Failed to create command signature, hr %#x.\\n", (int)hr);
+
+    ID3D12GraphicsCommandList_SetComputeRootSignature(command_list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &heap);
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 0,
+            get_gpu_descriptor_handle(&context, heap, descriptor_index_base));
+    ID3D12GraphicsCommandList_ExecuteIndirect(command_list, command_signature, 1,
+            argument_buffer, 0, NULL, 0);
+
+    transition_resource_state(command_list, output,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_buffer_readback_with_command_list(output, DXGI_FORMAT_UNKNOWN, &rb, context.queue, command_list);
+    value = get_readback_uint(&rb, 0, 0, 0);
+    ok(value == 24, "Expected indirect dispatch to write 24, got %u.\\n", value);
+    release_resource_readback(&rb);
+
+    ID3D12CommandSignature_Release(command_signature);
+    ID3D12Resource_Release(argument_buffer);
+    ID3D12Resource_Release(output);
+    ID3D12DescriptorHeap_Release(heap);
+    destroy_test_context(&context);
+}
+
 static void report_predication_timestamps(ID3D12CommandQueue *queue, ID3D12Resource *resource,
         unsigned int num_timestamps, const char *tag)
 {
