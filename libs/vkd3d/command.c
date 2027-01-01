@@ -9000,6 +9000,13 @@ static void d3d12_command_list_update_descriptors(struct d3d12_command_list *lis
     if (!rs)
         return;
 
+    /* Build the bounded table plan before either push-constant path. The
+     * push-UBO path does not call update_descriptor_table_offsets(), but it
+     * still needs the packed offsets and per-draw snapshot metadata. */
+    if ((list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            !d3d12_command_list_build_bounded_descriptor_table_plan(list, bindings))
+        WARN("Bounded descriptor table plan is not representable; retaining the legacy clamped path for this command.\\n");
+
     bind_point_layout = d3d12_root_signature_get_layout(rs, list->active_pipeline_type);
     layout = bind_point_layout->vk_pipeline_layout;
     push_stages = bind_point_layout->vk_push_stages;
