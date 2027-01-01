@@ -1877,10 +1877,11 @@ void test_bounded_raw_uav_first_element(void)
     const char *config = getenv("VKD3D_CONFIG");
     unsigned int descriptor_index_base =
             config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
-    const uint32_t initial_values[2] = {0, 0};
+    const uint32_t initial_values[4] = {0, 0, 0, 0};
     struct resource_readback rb;
     struct test_context context;
     uint32_t value;
+    unsigned int i;
     HRESULT hr;
 
 #include "shaders/command/headers/execute_indirect_multi_dispatch.h"
@@ -1923,26 +1924,45 @@ void test_bounded_raw_uav_first_element(void)
     memset(&uav_desc, 0, sizeof(uav_desc));
     uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
     uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-    uav_desc.Buffer.FirstElement = 1;
     uav_desc.Buffer.NumElements = 1;
     uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-    ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
-            get_cpu_descriptor_handle(&context, heap, descriptor_index_base));
 
     ID3D12GraphicsCommandList_SetComputeRootSignature(command_list, context.root_signature);
     ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
     ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &heap);
-    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 0,
-            get_gpu_descriptor_handle(&context, heap, descriptor_index_base));
-    ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
+
+    /* Reuse the same logical heap slot with several raw-view offsets. Each
+     * dispatch captures its own descriptor and SSBO offset-sideband snapshot. */
+    for (i = 1; i < 4; i++)
+    {
+        uav_desc.Buffer.FirstElement = i;
+        ID3D12Device_CreateUnorderedAccessView(context.device, output, NULL, &uav_desc,
+                get_cpu_descriptor_handle(&context, heap, descriptor_index_base));
+        ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 0,
+                get_gpu_descriptor_handle(&context, heap, descriptor_index_base));
+        ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
+
+        if (i < 3)
+        {
+            transition_resource_state(command_list, output,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition_resource_state(command_list, output,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+    }
 
     transition_resource_state(command_list, output,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     get_buffer_readback_with_command_list(output, DXGI_FORMAT_UNKNOWN, &rb, context.queue, command_list);
-    value = get_readback_uint(&rb, 0, 0, 0);
-    ok(value == 0, "Raw UAV view wrote outside FirstElement: first word is %u.\n", value);
-    value = get_readback_uint(&rb, 1, 0, 0);
-    ok(value == 1, "Raw UAV view at FirstElement 1 expected 1, got %u.\n", value);
+
+    for (i = 0; i < 4; i++)
+    {
+        value = get_readback_uint(&rb, i, 0, 0);
+        if (!i)
+            ok(value == 0, "Raw UAV views wrote outside FirstElement: first word is %u.\n", value);
+        else
+            ok(value == 1, "Raw UAV view at FirstElement %u expected 1, got %u.\n", i, value);
+    }
     release_resource_readback(&rb);
 
     ID3D12DescriptorHeap_Release(heap);
