@@ -2676,6 +2676,7 @@ static void d3d12_command_allocator_free_resources(struct d3d12_command_allocato
         d3d12_descriptor_heap_free_meta_index(allocator->meta_allocs[i].heap, allocator->meta_allocs[i].index);
     }
     allocator->meta_allocs_count = 0;
+    allocator->bounded_descriptor_snapshot_count = 0;
 }
 
 static void d3d12_command_allocator_set_name(struct d3d12_command_allocator *allocator, const char *name)
@@ -7842,6 +7843,33 @@ static bool d3d12_command_list_build_bounded_descriptor_table_plan(
     return valid;
 }
 
+static void d3d12_command_list_capture_bounded_descriptor_snapshot(
+        struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
+{
+    struct d3d12_command_allocator *allocator = list->allocator;
+    struct vkd3d_bounded_descriptor_snapshot *snapshot;
+
+    if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
+            !bindings->bounded_descriptor_plan_valid || !bindings->descriptor_table_set_mask)
+        return;
+
+    if (!vkd3d_array_reserve((void **)&allocator->bounded_descriptor_snapshots,
+            &allocator->bounded_descriptor_snapshots_size,
+            allocator->bounded_descriptor_snapshot_count + 1,
+            sizeof(*allocator->bounded_descriptor_snapshots)))
+    {
+        WARN("Failed to retain bounded descriptor snapshot for command submission.\\n");
+        return;
+    }
+
+    snapshot = &allocator->bounded_descriptor_snapshots[allocator->bounded_descriptor_snapshot_count++];
+    memcpy(snapshot->tables, bindings->bounded_descriptor_tables, sizeof(snapshot->tables));
+    snapshot->table_mask = bindings->descriptor_table_set_mask;
+    snapshot->resource_descriptor_count = bindings->bounded_resource_descriptor_count;
+    snapshot->sampler_descriptor_count = bindings->bounded_sampler_descriptor_count;
+    snapshot->compute = compute;
+}
+
 static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_command_list *list,
         struct vkd3d_pipeline_bindings *bindings, VkPipelineLayout layout, VkShaderStageFlags push_stages)
 {
@@ -9282,6 +9310,8 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_lis
         return;
     }
 
+    d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false);
+
     list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
 
     if (!list->predication.fallback_enabled)
@@ -9354,6 +9384,8 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
         WARN("Failed to begin render pass, ignoring draw call.\n");
         return;
     }
+
+    d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false);
 
     list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
 
@@ -9548,6 +9580,8 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
         WARN("Failed to update compute state, ignoring dispatch.\n");
         return;
     }
+
+    d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->compute_bindings, true);
 
     list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
 

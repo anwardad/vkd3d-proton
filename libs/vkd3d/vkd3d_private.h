@@ -2841,6 +2841,10 @@ struct d3d12_command_allocator
     size_t meta_allocs_size;
     size_t meta_allocs_count;
 
+    struct vkd3d_bounded_descriptor_snapshot *bounded_descriptor_snapshots;
+    size_t bounded_descriptor_snapshots_size;
+    size_t bounded_descriptor_snapshot_count;
+
     struct vkd3d_query_pool active_query_pools[VKD3D_VIRTUAL_QUERY_TYPE_COUNT];
 
     struct d3d12_command_list *current_command_list;
@@ -2906,6 +2910,16 @@ struct vkd3d_bounded_descriptor_table_plan
     uint32_t available_descriptor_count;
     uint32_t heap_type;
     bool active;
+};
+
+/* Immutable table layout captured at each draw/dispatch boundary. */
+struct vkd3d_bounded_descriptor_snapshot
+{
+    struct vkd3d_bounded_descriptor_table_plan tables[D3D12_MAX_ROOT_COST];
+    uint64_t table_mask;
+    uint32_t resource_descriptor_count;
+    uint32_t sampler_descriptor_count;
+    bool compute;
 };
 
 struct vkd3d_pipeline_bindings
