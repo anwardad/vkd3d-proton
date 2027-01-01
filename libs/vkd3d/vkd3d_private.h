@@ -1505,14 +1505,16 @@ struct vkd3d_descriptor_metadata_view
 };
 
 #ifdef VKD3D_ENABLE_DESCRIPTOR_QA
-STATIC_ASSERT(sizeof(struct vkd3d_descriptor_metadata_view) == 32);
+/* Pointer width changes the metadata layout; preserve the 64-bit size budget. */
+STATIC_ASSERT(sizeof(struct vkd3d_descriptor_metadata_view) <= 32);
 static inline void vkd3d_descriptor_metadata_view_set_qa_cookie(
         struct vkd3d_descriptor_metadata_view *view, struct vkd3d_cookie cookie)
 {
     view->qa_cookie = cookie;
 }
 #else
-STATIC_ASSERT(sizeof(struct vkd3d_descriptor_metadata_view) == 24);
+/* Pointer width changes the metadata layout; preserve the 64-bit size budget. */
+STATIC_ASSERT(sizeof(struct vkd3d_descriptor_metadata_view) <= 24);
 #define vkd3d_descriptor_metadata_view_set_qa_cookie(view, cookie) ((void)0)
 #endif
 
