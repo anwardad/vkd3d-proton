@@ -15296,6 +15296,11 @@ static void d3d12_command_list_set_descriptor_heaps_sets(struct d3d12_command_li
     uint64_t dirty_mask = 0;
     unsigned int i, j;
 
+    /* The bounded window planner uses these logical heap pointers in legacy
+     * descriptor-set mode too. Keep them in sync with the bound Vulkan sets. */
+    list->descriptor_heap.buffers.resource.heap = NULL;
+    list->descriptor_heap.buffers.sampler.heap = NULL;
+
     for (i = 0; i < heap_count; i++)
     {
         struct d3d12_descriptor_heap *heap = impl_from_ID3D12DescriptorHeap(heaps[i]);
@@ -15303,6 +15308,11 @@ static void d3d12_command_list_set_descriptor_heaps_sets(struct d3d12_command_li
 
         if (!heap)
             continue;
+
+        if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+            list->descriptor_heap.buffers.resource.heap = heap;
+        else if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+            list->descriptor_heap.buffers.sampler.heap = heap;
 
         for (j = 0; j < bindless_state->legacy.set_count; j++)
         {
