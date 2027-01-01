@@ -275,7 +275,7 @@ void test_descriptor_tables(void)
     ID3D12Resource *cb, *textures[4];
     unsigned int i, descriptor_size;
     const char *config = getenv("VKD3D_CONFIG");
-    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 25 : 0;
+    unsigned int descriptor_index_base = config && strstr(config, "force_bounded_descriptor_heap") ? 253 : 0;
     D3D12_SAMPLER_DESC sampler_desc;
     struct test_context_desc desc;
     D3D12_SUBRESOURCE_DATA data;
