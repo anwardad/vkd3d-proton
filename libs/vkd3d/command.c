@@ -7990,7 +7990,12 @@ static bool d3d12_command_allocator_allocate_bounded_snapshot_sets(
     for (i = 0; i < set_count; i++)
         layouts[i] = bindless_state->legacy.set_info[i].vk_set_layout;
 
-    if (!pool || pool->snapshot_count >= VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY)
+    /* Reuse the first pool with remaining capacity instead of allocating a
+     * fresh pool for every snapshot after the head pool fills up. */
+    while (pool && pool->snapshot_count >= VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY)
+        pool = pool->next;
+
+    if (!pool)
     {
         if (!d3d12_command_allocator_create_bounded_snapshot_pool(allocator, &pool))
             return false;
