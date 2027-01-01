@@ -1871,6 +1871,8 @@ void test_bounded_raw_uav_first_element(void)
     D3D12_ROOT_PARAMETER root_parameter;
     D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    D3D12_CPU_DESCRIPTOR_HANDLE dst_ranges[2], src_ranges[2];
+    UINT dst_range_sizes[2], src_range_sizes[2];
     ID3D12DescriptorHeap *cpu_heap, *heap;
     ID3D12GraphicsCommandList *command_list;
     ID3D12Resource *output;
@@ -1942,11 +1944,18 @@ void test_bounded_raw_uav_first_element(void)
                 get_cpu_descriptor_handle(&context, cpu_heap, source_index));
     }
 
-    /* Exercise the contiguous metadata memcpy for all three descriptors. */
-    ID3D12Device_CopyDescriptorsSimple(context.device, 3,
-            get_cpu_descriptor_handle(&context, heap, descriptor_index_base),
-            get_cpu_descriptor_handle(&context, cpu_heap, 0),
-            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    /* Exercise CopyDescriptors' range walker across the sparse page edge:
+     * two entries in the first range, then one entry at logical slot 256. */
+    dst_ranges[0] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base);
+    dst_ranges[1] = get_cpu_descriptor_handle(&context, heap, descriptor_index_base + 2);
+    dst_range_sizes[0] = 2;
+    dst_range_sizes[1] = 1;
+    src_ranges[0] = get_cpu_descriptor_handle(&context, cpu_heap, 0);
+    src_ranges[1] = get_cpu_descriptor_handle(&context, cpu_heap, 2);
+    src_range_sizes[0] = 2;
+    src_range_sizes[1] = 1;
+    ID3D12Device_CopyDescriptors(context.device, ARRAY_SIZE(dst_ranges), dst_ranges, dst_range_sizes,
+            ARRAY_SIZE(src_ranges), src_ranges, src_range_sizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
     /* The copied GPU descriptors must retain FirstElement 1, 2, and 3 even
      * after every CPU source descriptor has been rewritten to element 0. */
