@@ -165,8 +165,7 @@ void test_create_descriptor_heap(void)
                 /* Also write directly to the high logical slot. */
                 ID3D12Device_CreateSampler(device, &sampler_desc, high_handle);
                 dst_handle.ptr += (SIZE_T)descriptor_size * 11;
-                ID3D12Device_CopyDescriptorsSimple(device, 2, dst_handle,
-                        ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(cpu_sampler_heap),
+                ID3D12Device_CopyDescriptorsSimple(device, 2, dst_handle, src_handle,
                         D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                 ID3D12DescriptorHeap_Release(heap);
                 heap = NULL;
