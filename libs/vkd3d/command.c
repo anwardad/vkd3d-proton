@@ -8424,6 +8424,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
 {
     struct d3d12_command_allocator *allocator;
     struct d3d12_command_list *cmd_list;
+    const struct vkd3d_vk_device_procs *vk_procs;
     struct vkd3d_bounded_descriptor_snapshot *snapshot, *replay;
     const struct vkd3d_bindless_state *bindless_state;
     const struct d3d12_bind_point_layout *bind_point_layout;
@@ -8446,6 +8447,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
         if (!allocator)
             continue;
 
+        vk_procs = &cmd_list->device->vk_procs;
         bindless_state = &cmd_list->device->bindless_state;
         for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
         {
@@ -8471,13 +8473,13 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
 
             if (!d3d12_command_allocator_allocate_bounded_snapshot_sets(allocator, replay->vk_descriptor_sets))
             {
-                WARN("Failed to allocate descriptor sets for deferred compute replay.\\n");
+                WARN("Failed to allocate descriptor sets for deferred compute replay.\n");
                 return false;
             }
 
             if (!d3d12_command_allocator_materialize_bounded_descriptor_snapshot(allocator, replay))
             {
-                WARN("Failed to materialize descriptors for deferred compute replay.\\n");
+                WARN("Failed to materialize descriptors for deferred compute replay.\n");
                 return false;
             }
 
@@ -8485,7 +8487,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
                     d3d12_command_allocator_allocate_vk_command_buffer(&allocator->primary_pool, cmd_list->device);
             if (!replay->replay_command_buffer)
             {
-                WARN("Failed to allocate command buffer for deferred compute replay.\\n");
+                WARN("Failed to allocate command buffer for deferred compute replay.\n");
                 return false;
             }
 
@@ -8495,7 +8497,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
                     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT : 0;
             if ((vr = VK_CALL(vkBeginCommandBuffer(replay->replay_command_buffer, &begin_info))) < 0)
             {
-                WARN("Failed to begin deferred compute replay command buffer, vr %d.\\n", vr);
+                WARN("Failed to begin deferred compute replay command buffer, vr %d.\n", vr);
                 d3d12_command_allocator_free_vk_command_buffer(allocator, &allocator->primary_pool,
                         replay->replay_command_buffer);
                 replay->replay_command_buffer = VK_NULL_HANDLE;
@@ -8537,7 +8539,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
 
             if ((vr = VK_CALL(vkEndCommandBuffer(replay->replay_command_buffer))) < 0)
             {
-                WARN("Failed to end deferred compute replay command buffer, vr %d.\\n", vr);
+                WARN("Failed to end deferred compute replay command buffer, vr %d.\n", vr);
                 d3d12_command_allocator_free_vk_command_buffer(allocator, &allocator->primary_pool,
                         replay->replay_command_buffer);
                 replay->replay_command_buffer = VK_NULL_HANDLE;
@@ -10419,7 +10421,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
 
         if (!d3d12_command_list_update_compute_state(list, defer_dispatch))
         {
-            WARN("Failed to update compute state, ignoring dispatch.\\n");
+            WARN("Failed to update compute state, ignoring dispatch.\n");
             return;
         }
 
@@ -10431,7 +10433,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
             if (!d3d12_command_list_capture_bounded_descriptor_snapshot_internal(
                     list, &list->compute_bindings, true, true))
             {
-                WARN("Failed to capture deferred bounded descriptor snapshot for dispatch.\\n");
+                WARN("Failed to capture deferred bounded descriptor snapshot for dispatch.\n");
                 return;
             }
 
@@ -10475,7 +10477,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
         {
             if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->compute_bindings, true))
             {
-                WARN("Failed to capture bounded descriptor snapshot for dispatch.\\n");
+                WARN("Failed to capture bounded descriptor snapshot for dispatch.\n");
                 return;
             }
 
