@@ -5237,8 +5237,6 @@ static void d3d12_descriptor_heap_copy_bounded_payloads(
     if (!dst_heap->bounded_payload_lock_initialized || !src_heap->bounded_payload_lock_initialized)
         return;
 
-    d3d12_descriptor_heap_mark_bounded_payload_modified(dst_heap, dst_index);
-
     while (set_info_mask)
     {
         i = vkd3d_bitmask_iter32(&set_info_mask);
@@ -5263,6 +5261,9 @@ static void d3d12_descriptor_heap_copy_bounded_payloads(
             dst_payload->mutation_version = d3d12_descriptor_heap_get_mutation_version(dst_heap) + 1;
         }
     }
+
+    /* Write the generic stamp after copying payloads, which may include set 0. */
+    d3d12_descriptor_heap_mark_bounded_payload_modified(dst_heap, dst_index);
 }
 
 static unsigned int d3d12_descriptor_heap_logical_count(const struct d3d12_descriptor_heap *heap)
