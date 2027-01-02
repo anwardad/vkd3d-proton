@@ -1042,7 +1042,7 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
     D3D12_INDEX_BUFFER_VIEW index_buffer_view;
     D3D12_VERTEX_BUFFER_VIEW vertex_buffer_view;
-    D3D12_INPUT_ELEMENT_DESC input_element;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline_state_desc;
     D3D12_INPUT_LAYOUT_DESC input_layout;
     ID3D12DescriptorHeap *cpu_heap, *heap;
     D3D12_SUBRESOURCE_DATA texture_data;
@@ -1053,14 +1053,26 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     unsigned int value;
     HRESULT hr;
 
-#include "shaders/descriptors/headers/update_descriptor_heap_after_closing_vertex.h"
-#include "shaders/descriptors/headers/update_descriptor_heap_after_closing_pixel.h"
+#include "shaders/command/headers/fractional_viewports_vs.h"
+#include "shaders/descriptors/headers/update_descriptor_heap_after_closing.h"
 
     static const float white[] = {1.0f, 1.0f, 1.0f, 1.0f};
     static const unsigned int red_data[] = {0xff0000ff};
     static const unsigned int green_data[] = {0xff00ff00};
     static const uint16_t index_data[] = {0, 1, 2};
-    static const float vertex_data[] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+    static const D3D12_INPUT_ELEMENT_DESC input_layout_desc[] =
+    {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,
+                D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 16,
+                D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    static const float vertex_data[][6] =
+    {
+        {-1.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        { 3.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0.0f},
+        {-1.0f,  3.0f, 0.0f, 1.0f, 0.0f, 1.0f},
+    };
 
     memset(&desc, 0, sizeof(desc));
     desc.no_root_signature = true;
@@ -1070,20 +1082,21 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     queue = context.queue;
 
     context.root_signature = create_texture_root_signature(context.device,
-            D3D12_SHADER_VISIBILITY_PIXEL, 0, 0);
-    memset(&input_element, 0, sizeof(input_element));
-    memset(&input_layout, 0, sizeof(input_layout));
-    input_element.SemanticName = "POSITION";
-    input_element.Format = DXGI_FORMAT_R32G32_FLOAT;
-    input_element.InputSlot = 0;
-    input_element.AlignedByteOffset = 0;
-    input_element.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-    input_layout.pInputElementDescs = &input_element;
-    input_layout.NumElements = 1;
-    context.pipeline_state = create_pipeline_state_dxil(context.device,
-            context.root_signature, context.render_target_desc.Format,
-            &update_descriptor_heap_after_closing_vertex_dxil,
-            &update_descriptor_heap_after_closing_pixel_dxil, &input_layout);
+            D3D12_SHADER_VISIBILITY_PIXEL, 0,
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
+    input_layout.pInputElementDescs = input_layout_desc;
+    input_layout.NumElements = ARRAY_SIZE(input_layout_desc);
+    init_pipeline_state_desc(&pipeline_state_desc, context.root_signature,
+            context.render_target_desc.Format, &fractional_viewports_vs_dxbc,
+            &update_descriptor_heap_after_closing_dxbc, &input_layout);
+    hr = ID3D12Device_CreateGraphicsPipelineState(context.device, &pipeline_state_desc,
+            &IID_ID3D12PipelineState, (void **)&context.pipeline_state);
+    ok(SUCCEEDED(hr), "Failed to create indexed vertex-buffer replay pipeline, hr %#x.\\n", (int)hr);
+    if (FAILED(hr))
+    {
+        destroy_test_context(&context);
+        return;
+    }
 
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1);
     cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);

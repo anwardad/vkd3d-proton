@@ -36,10 +36,6 @@ jobs:
         python3 tests/generate_bindless_nonuniform_typed_buffer_atomic_header.py /tmp/bindless_heap_sm66_nonuniform_typed_buffer_atomic.dxil tests/shaders/bindless/headers/bindless_heap_sm66_nonuniform_typed_buffer_atomic.h
         subprojects/dxil-spirv/external/dxc-build/bin/dxc -T cs_6_0 -E main -Qstrip_reflect -Qstrip_debug -Vd -Fo /tmp/bindless_root_srv.dxil tests/shaders/bindless/bindless_root_srv.cs_6_0.hlsl
         python3 tests/generate_bindless_root_srv_header.py /tmp/bindless_root_srv.dxil tests/shaders/bindless/headers/bindless_root_srv.h
-        subprojects/dxil-spirv/external/dxc-build/bin/dxc -T vs_6_0 -E main -Qstrip_debug -Fo /tmp/update_descriptor_heap_after_closing_vertex.dxil tests/shaders/descriptors/update_descriptor_heap_after_closing.vs_6_0.hlsl
-        python3 tests/generate_descriptor_replay_shader_header.py /tmp/update_descriptor_heap_after_closing_vertex.dxil tests/shaders/descriptors/headers/update_descriptor_heap_after_closing_vertex.h update_descriptor_heap_after_closing_vertex
-        subprojects/dxil-spirv/external/dxc-build/bin/dxc -T ps_6_0 -E main -Qstrip_debug -Fo /tmp/update_descriptor_heap_after_closing_pixel.dxil tests/shaders/descriptors/update_descriptor_heap_after_closing.ps_5_0.hlsl
-        python3 tests/generate_descriptor_replay_shader_header.py /tmp/update_descriptor_heap_after_closing_pixel.dxil tests/shaders/descriptors/headers/update_descriptor_heap_after_closing_pixel.h update_descriptor_heap_after_closing_pixel
 
     - name: Setup problem matcher
       uses: misyltoad/gcc-problem-matcher@v3
