@@ -8344,6 +8344,24 @@ static bool d3d12_command_allocator_materialize_bounded_descriptor_snapshot(
     return true;
 }
 
+static bool d3d12_command_allocator_bounded_snapshot_is_stale(
+        const struct vkd3d_bounded_descriptor_snapshot *snapshot)
+{
+    unsigned int i;
+
+    for (i = 0; i < D3D12_MAX_ROOT_COST; i++)
+    {
+        const struct vkd3d_bounded_descriptor_table_plan *plan = &snapshot->tables[i];
+
+        if (plan->active && plan->source_heap &&
+                d3d12_descriptor_heap_get_mutation_version(plan->source_heap) !=
+                plan->source_heap_mutation_version)
+            return true;
+    }
+
+    return false;
+}
+
 static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
         unsigned int command_list_count, ID3D12CommandList * const *command_lists)
 {
@@ -8367,8 +8385,8 @@ static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
             for (iter = 0; !submitted && iter < cmd_list->cmd.iteration_count; iter++)
                 submitted = snapshot->vk_command_buffer == cmd_list->cmd.iterations[iter].vk_command_buffer;
 
-            if (submitted && !d3d12_command_allocator_materialize_bounded_descriptor_snapshot(
-                    allocator, snapshot))
+            if (submitted && d3d12_command_allocator_bounded_snapshot_is_stale(snapshot) &&
+                    !d3d12_command_allocator_materialize_bounded_descriptor_snapshot(allocator, snapshot))
                 return false;
         }
     }
@@ -8425,9 +8443,15 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
     snapshot->pipeline_type = compute ? VKD3D_PIPELINE_TYPE_COMPUTE : list->active_pipeline_type;
     snapshot->compute = compute;
 
-    /* Bind the isolated descriptor sets at this draw/dispatch boundary.
-     * Their contents are filled immediately before queue submission, after
-     * descriptor writes made following command-list Close have been observed. */
+    /* Populate the isolated sets before binding them. The queue-submit pass
+     * only has to refresh them if a source heap changed after this snapshot
+     * was captured (for example, a descriptor write after command-list Close). */
+    if (!d3d12_command_allocator_materialize_bounded_descriptor_snapshot(allocator, snapshot))
+    {
+        WARN("Failed to materialize bounded descriptor snapshot before binding.\\n");
+        return false;
+    }
+
     bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature, snapshot->pipeline_type);
     VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer,
             vk_bind_point_from_pipeline_type(snapshot->pipeline_type),
