@@ -9981,7 +9981,7 @@ static void d3d12_command_list_begin_rendering(struct d3d12_command_list *list)
 }
 
 static bool d3d12_command_list_begin_render_pass(struct d3d12_command_list *list,
-        enum vkd3d_pipeline_type pipeline_type)
+        enum vkd3d_pipeline_type pipeline_type, bool defer_graphics_state)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
     struct d3d12_graphics_pipeline_state *graphics;
@@ -9998,7 +9998,7 @@ static bool d3d12_command_list_begin_render_pass(struct d3d12_command_list *list
         if (!d3d12_command_list_update_rendering_info(list))
             return false;
 
-    if (pipeline_type != VKD3D_PIPELINE_TYPE_NONE)
+    if (pipeline_type != VKD3D_PIPELINE_TYPE_NONE && !defer_graphics_state)
     {
         if (list->dynamic_state.dirty_flags)
             d3d12_command_list_update_dynamic_state(list);
@@ -10223,6 +10223,114 @@ static bool d3d12_command_list_emit_predicated_command(struct d3d12_command_list
     return true;
 }
 
+static bool d3d12_command_list_can_defer_bounded_graphics_draw(struct d3d12_command_list *list)
+{
+    const struct vkd3d_pipeline_bindings *bindings = &list->graphics_bindings;
+    const struct d3d12_root_signature *root_signature = bindings->root_signature;
+    const struct d3d12_bind_point_layout *bind_point_layout;
+    const uint32_t supported_dynamic_flags = VKD3D_DYNAMIC_STATE_VIEWPORT |
+            VKD3D_DYNAMIC_STATE_SCISSOR | VKD3D_DYNAMIC_STATE_TOPOLOGY |
+            VKD3D_DYNAMIC_STATE_VERTEX_BUFFER_STRIDE;
+    size_t i;
+
+#ifdef VKD3D_ENABLE_PROFILING
+    if (list->timestamp_profiler.active_timestamp_state)
+        return false;
+#endif
+
+    if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
+            !root_signature || !bindings->descriptor_table_set_mask ||
+            !root_signature->descriptor_table_count ||
+            list->cmd.iteration_count != 1 ||
+            list->cmd.active_non_inline_running_queries ||
+            list->cmd.observes_indirect_argument_barrier ||
+            list->cmd.has_post_indirect_barrier_work ||
+            list->cmd.vk_query_reset_commands ||
+            list->predication.fallback_enabled || list->predication.current_enabled ||
+            (list->rendering_info.state_flags & VKD3D_RENDERING_ACTIVE) ||
+            list->xfb_buffer_count ||
+            !d3d12_command_list_allows_new_sequence(list) ||
+            d3d12_device_use_descriptor_heap(list->device) ||
+            d3d12_device_uses_descriptor_buffers(list->device) ||
+            root_signature->vk_root_descriptor_layout ||
+            root_signature->root_descriptor_push_mask ||
+            root_signature->root_descriptor_raw_va_mask ||
+            root_signature->heap.redzone_style != VKD3D_ROOT_SIGNATURE_HEAP_REDZONE_STYLE_NONE ||
+            root_signature->hoist_info.num_desc ||
+            bindings->root_descriptor_active_mask ||
+            bindings->root_descriptor_dirty_mask ||
+            (root_signature->static_sampler_count && !bindings->static_sampler_set) ||
+            !list->state || !d3d12_pipeline_state_is_graphics(list->state) ||
+            list->state->graphics.vertex_buffer_mask || list->state->graphics.xfb_buffer_count ||
+            list->dynamic_state.multiple_viewports ||
+            (list->dynamic_state.active_flags & ~supported_dynamic_flags))
+        return false;
+
+    bind_point_layout = d3d12_root_signature_get_layout(root_signature, VKD3D_PIPELINE_TYPE_GRAPHICS);
+    if ((bind_point_layout->flags & VKD3D_ROOT_SIGNATURE_USE_PUSH_CONSTANT_UNIFORM_BLOCK) ||
+            !bind_point_layout->vk_push_stages)
+        return false;
+
+    if (!d3d12_command_list_build_bounded_descriptor_table_plan(list, &list->graphics_bindings))
+        return false;
+
+    /* Keep the first graphics replay isolated until render-pass compatibility
+     * and attachment capture have been proven by the draw call. */
+    for (i = 0; i < list->allocator->bounded_descriptor_snapshot_count; i++)
+    {
+        if (list->allocator->bounded_descriptor_snapshots[i].vk_command_buffer == list->cmd.vk_command_buffer)
+            return false;
+    }
+
+    return true;
+}
+
+static bool d3d12_command_list_capture_bounded_graphics_rendering_info(
+        struct d3d12_command_list *list, struct vkd3d_bounded_descriptor_snapshot *snapshot)
+{
+    const struct vkd3d_rendering_info *source = &list->rendering_info;
+    struct vkd3d_rendering_info *rendering;
+    unsigned int i;
+
+    if (source->info.pNext || source->info.colorAttachmentCount != 1 ||
+            source->info.viewMask || source->info.layerCount != 1 ||
+            source->info.pDepthAttachment || source->info.pStencilAttachment ||
+            !source->info.pColorAttachments || source->rtv[0].imageView == VK_NULL_HANDLE ||
+            source->rtv[0].resolveImageView != VK_NULL_HANDLE ||
+            source->rtv[0].resolveMode != VK_RESOLVE_MODE_NONE ||
+            source->rtv[0].storeOp != VK_ATTACHMENT_STORE_OP_STORE ||
+            (source->info.flags & (VK_RENDERING_SUSPENDING_BIT | VK_RENDERING_RESUMING_BIT)))
+        return false;
+
+    for (i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
+    {
+        if (source->rtv[i].pNext && source->rtv[i].pNext != &source->rtv_flags[i])
+            return false;
+    }
+
+    if (!(rendering = vkd3d_malloc(sizeof(*rendering))))
+        return false;
+
+    *rendering = *source;
+    rendering->info.pNext = NULL;
+    rendering->info.pColorAttachments = rendering->rtv;
+    rendering->info.pDepthAttachment = NULL;
+    rendering->info.pStencilAttachment = NULL;
+    rendering->info.flags &= ~(VK_RENDERING_SUSPENDING_BIT | VK_RENDERING_RESUMING_BIT);
+
+    for (i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
+    {
+        rendering->rtv[i].pNext = source->rtv[i].pNext ? &rendering->rtv_flags[i] : NULL;
+    }
+
+    /* The prefix sequence starts and ends the original rendering instance.
+     * Its load operation (including a fused clear) has already happened by
+     * the time this replay buffer runs, so the replay must preserve contents. */
+    rendering->rtv[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    snapshot->replay_rendering_info = rendering;
+    return true;
+}
+
 static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_list_iface *iface,
         UINT vertex_count_per_instance, UINT instance_count, UINT start_vertex_location,
         UINT start_instance_location)
@@ -10230,6 +10338,11 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_lis
     struct d3d12_command_list *list = impl_from_ID3D12GraphicsCommandList(iface);
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
     struct vkd3d_scratch_allocation scratch;
+    struct vkd3d_bounded_descriptor_snapshot *snapshot = NULL;
+    const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
+    const struct d3d12_bind_point_layout *bind_point_layout;
+    VkCommandBuffer draw_command_buffer;
+    bool defer_draw, snapshot_captured = false;
 
     TRACE("iface %p, vertex_count_per_instance %u, instance_count %u, "
             "start_vertex_location %u, start_instance_location %u.\n",
@@ -10250,16 +10363,87 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_lis
             return;
     }
 
-    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS))
+    defer_draw = d3d12_command_list_can_defer_bounded_graphics_draw(list);
+    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS, defer_draw))
     {
         WARN("Failed to begin render pass, ignoring draw call.\n");
         return;
     }
 
-    if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
+    if (defer_draw &&
+            d3d12_command_list_capture_bounded_descriptor_snapshot_internal(
+                    list, &list->graphics_bindings, false, true))
     {
-        WARN("Failed to capture bounded descriptor snapshot for draw.\n");
-        return;
+        snapshot = &list->allocator->bounded_descriptor_snapshots[
+                list->allocator->bounded_descriptor_snapshot_count - 1];
+        snapshot_captured = true;
+
+        if (list->current_pipeline &&
+                d3d12_command_list_capture_bounded_graphics_rendering_info(list, snapshot))
+        {
+            snapshot->replay_pipeline = list->current_pipeline;
+            snapshot->replay_draw[0] = vertex_count_per_instance;
+            snapshot->replay_draw[1] = instance_count;
+            snapshot->replay_draw[2] = start_vertex_location;
+            snapshot->replay_draw[3] = start_instance_location;
+            snapshot->replay_iteration_index = list->cmd.iteration_count - 1;
+            snapshot->replay_static_sampler_set = list->graphics_bindings.static_sampler_set;
+            snapshot->replay_dynamic_flags = list->dynamic_state.active_flags;
+            if (snapshot->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_VIEWPORT)
+                snapshot->replay_viewport = list->dynamic_state.viewports[0];
+            if (snapshot->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_SCISSOR)
+                snapshot->replay_scissor = list->dynamic_state.scissors[0];
+            if (snapshot->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_TOPOLOGY)
+                snapshot->replay_primitive_topology = list->dynamic_state.vk_primitive_topology;
+            memcpy(snapshot->replay_root_constants, list->graphics_bindings.root_constants,
+                    sizeof(snapshot->replay_root_constants));
+
+            draw_command_buffer = list->cmd.vk_command_buffer;
+            list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
+            d3d12_command_list_begin_new_sequence(list, false);
+
+            if (list->cmd.iteration_count > 1 &&
+                    list->cmd.iterations[snapshot->replay_iteration_index].vk_command_buffer ==
+                    draw_command_buffer)
+            {
+                snapshot->deferred_graphics_draw = true;
+                VKD3D_BREADCRUMB_AUX32(vertex_count_per_instance);
+                VKD3D_BREADCRUMB_AUX32(instance_count);
+                VKD3D_BREADCRUMB_AUX32(start_vertex_location);
+                VKD3D_BREADCRUMB_AUX32(start_instance_location);
+                VKD3D_BREADCRUMB_COMMAND(DRAW);
+                return;
+            }
+
+            /* Splitting can fail under allocation pressure. Revert to the
+             * normal recorded path while keeping the already captured sets. */
+            list->cmd.suspend_resume.block_resume = false;
+            list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
+            vkd3d_free(snapshot->replay_rendering_info);
+            snapshot->replay_rendering_info = NULL;
+        }
+    }
+
+    if (defer_draw)
+    {
+        d3d12_command_list_update_dynamic_state(list);
+        d3d12_command_list_update_descriptors(list);
+    }
+
+    if (!snapshot_captured)
+    {
+        if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
+        {
+            WARN("Failed to capture bounded descriptor snapshot for draw.\n");
+            return;
+        }
+    }
+    else
+    {
+        bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature, snapshot->pipeline_type);
+        VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                bind_point_layout->vk_pipeline_layout, 0, bindless_state->legacy.set_count,
+                snapshot->vk_descriptor_sets, 0, NULL));
     }
 
     list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
@@ -10329,7 +10513,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
             return;
     }
 
-    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS))
+    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS, false))
     {
         WARN("Failed to begin render pass, ignoring draw call.\n");
         return;
@@ -19815,7 +19999,7 @@ static void d3d12_command_list_execute_indirect_state_template_dgc(
         if (signature->pipeline_type == VKD3D_PIPELINE_TYPE_GRAPHICS ||
                 signature->pipeline_type == VKD3D_PIPELINE_TYPE_MESH_GRAPHICS)
         {
-            if (!d3d12_command_list_begin_render_pass(list, signature->pipeline_type))
+            if (!d3d12_command_list_begin_render_pass(list, signature->pipeline_type, false))
             {
                 WARN("Failed to begin render pass, ignoring draw.\n");
                 return;
@@ -20209,7 +20393,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
     switch (last_arg_desc->Type)
     {
         case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW:
-            if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS))
+            if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS, false))
             {
                 WARN("Failed to begin render pass, ignoring draw.\n");
                 break;
@@ -20238,7 +20422,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
             if (!d3d12_command_list_update_index_buffer(list))
                 break;
 
-            if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS))
+            if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS, false))
             {
                 WARN("Failed to begin render pass, ignoring draw.\n");
                 break;
@@ -20266,7 +20450,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
             break;
 
         case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH:
-            if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_MESH_GRAPHICS))
+            if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_MESH_GRAPHICS, false))
             {
                 WARN("Failed to begin render pass, ignoring draw.\n");
                 break;
@@ -22503,7 +22687,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_EndRenderPass(d3d12_command_lis
         /* If we never started the render pass due to no draw calls,
          * forcefully start it so that we can get the fused clears in the proper render pass,
          * and not forcing a separate clear. */
-        d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_NONE);
+        d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_NONE, false);
     }
 
     /* There is no need to actually end the render pass if we're suspending.
@@ -23644,7 +23828,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DispatchMesh(d3d12_command_list
             return;
     }
 
-    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_MESH_GRAPHICS))
+    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_MESH_GRAPHICS, false))
     {
         WARN("Failed to begin render pass, ignoring draw call.\n");
         return;
