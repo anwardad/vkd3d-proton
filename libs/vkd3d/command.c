@@ -8357,7 +8357,9 @@ static bool d3d12_command_allocator_bounded_snapshot_is_stale(
     {
         const struct vkd3d_bounded_descriptor_table_plan *plan = &snapshot->tables[i];
 
-        if (!plan->active || !plan->source_heap)
+        if (!plan->active || !plan->source_heap ||
+                d3d12_descriptor_heap_get_mutation_version(plan->source_heap) ==
+                plan->source_heap_mutation_version)
             continue;
 
         table_count = min(plan->available_descriptor_count, plan->descriptor_count);
