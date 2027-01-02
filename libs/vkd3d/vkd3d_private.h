@@ -2837,6 +2837,7 @@ struct vkd3d_descriptor_heap_meta_allocation
 };
 
 struct vkd3d_bounded_descriptor_snapshot_pool;
+struct vkd3d_rendering_info;
 
 /* ID3D12CommandAllocator */
 struct d3d12_command_allocator
@@ -2967,14 +2968,23 @@ struct vkd3d_bounded_descriptor_snapshot
     uint32_t sampler_descriptor_count;
     bool compute;
 
-    /* Direct compute dispatches may be deferred and recorded with fresh sets at submission. */
+    /* Direct compute dispatches and a tightly-scoped direct graphics draw can be
+     * replayed with fresh descriptor sets at submission time. */
     VkCommandBuffer replay_command_buffer;
     VkPipeline replay_pipeline;
     uint32_t replay_dispatch[3];
+    uint32_t replay_draw[4];
     uint32_t replay_root_constants[D3D12_MAX_ROOT_COST];
     uint32_t replay_iteration_index;
     unsigned int replay_submission_cookie;
+    struct vkd3d_rendering_info *replay_rendering_info;
+    VkDescriptorSet replay_static_sampler_set;
+    VkViewport replay_viewport;
+    VkRect2D replay_scissor;
+    VkPrimitiveTopology replay_primitive_topology;
+    uint32_t replay_dynamic_flags;
     bool deferred_compute_dispatch;
+    bool deferred_graphics_draw;
 };
 
 #define VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY 32

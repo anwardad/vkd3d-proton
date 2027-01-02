@@ -2687,6 +2687,7 @@ static void d3d12_command_allocator_free_resources(struct d3d12_command_allocato
     for (i = 0; i < allocator->bounded_descriptor_snapshot_count; i++)
     {
         d3d12_root_signature_dec_ref(allocator->bounded_descriptor_snapshots[i].root_signature);
+        vkd3d_free(allocator->bounded_descriptor_snapshots[i].replay_rendering_info);
     }
     allocator->bounded_descriptor_snapshot_count = 0;
 
@@ -8402,7 +8403,7 @@ static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
         for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
         {
             snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
-            if (snapshot->deferred_compute_dispatch)
+            if (snapshot->deferred_compute_dispatch || snapshot->deferred_graphics_draw)
                 continue;
             submitted = snapshot->vk_command_buffer == cmd_list->cmd.vk_command_buffer;
 
@@ -8431,7 +8432,11 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
     const struct vkd3d_shader_root_constant *root_constant;
     VkCommandBufferBeginInfo begin_info;
     VkPipelineLayout pipeline_layout;
+    VkPipelineBindPoint replay_bind_point;
     VkShaderStageFlags push_stages;
+    VkRect2D replay_scissor;
+    VkOffset2D top_left, bottom_right;
+    const VkViewport *replay_viewport;
     uint64_t root_constant_mask;
     unsigned int root_parameter_index;
     size_t snapshot_index;
@@ -8452,7 +8457,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
         for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
         {
             snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
-            if (!snapshot->deferred_compute_dispatch ||
+            if ((!snapshot->deferred_compute_dispatch && !snapshot->deferred_graphics_draw) ||
                     snapshot->replay_iteration_index >= cmd_list->cmd.iteration_count ||
                     cmd_list->cmd.iterations[snapshot->replay_iteration_index].vk_command_buffer !=
                     snapshot->vk_command_buffer)
@@ -8505,15 +8510,22 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
             }
 
             bind_point_layout = d3d12_root_signature_get_layout(replay->root_signature,
-                    VKD3D_PIPELINE_TYPE_COMPUTE);
+                    replay->pipeline_type);
             pipeline_layout = bind_point_layout->vk_pipeline_layout;
             push_stages = bind_point_layout->vk_push_stages;
+            replay_bind_point = replay->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
 
-            VK_CALL(vkCmdBindPipeline(replay->replay_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+            VK_CALL(vkCmdBindPipeline(replay->replay_command_buffer, replay_bind_point,
                     replay->replay_pipeline));
-            VK_CALL(vkCmdBindDescriptorSets(replay->replay_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+            VK_CALL(vkCmdBindDescriptorSets(replay->replay_command_buffer, replay_bind_point,
                     pipeline_layout, 0, bindless_state->legacy.set_count,
                     replay->vk_descriptor_sets, 0, NULL));
+            if (replay->deferred_graphics_draw && replay->replay_static_sampler_set)
+            {
+                VK_CALL(vkCmdBindDescriptorSets(replay->replay_command_buffer, replay_bind_point,
+                        pipeline_layout, replay->root_signature->sampler_descriptor_set,
+                        1, &replay->replay_static_sampler_set, 0, NULL));
+            }
 
             root_constant_mask = replay->root_signature->root_constant_mask;
             while (root_constant_mask)
@@ -8534,8 +8546,64 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
                         replay->table_offsets));
             }
 
-            VK_CALL(vkCmdDispatch(replay->replay_command_buffer,
-                    replay->replay_dispatch[0], replay->replay_dispatch[1], replay->replay_dispatch[2]));
+            if (replay->deferred_compute_dispatch)
+            {
+                VK_CALL(vkCmdDispatch(replay->replay_command_buffer,
+                        replay->replay_dispatch[0], replay->replay_dispatch[1], replay->replay_dispatch[2]));
+            }
+            else
+            {
+                const struct vkd3d_rendering_info *rendering = replay->replay_rendering_info;
+                if (!rendering)
+                {
+                    WARN("Deferred graphics replay is missing rendering attachments.\n");
+                    return false;
+                }
+
+                VK_CALL(vkCmdBeginRendering(replay->replay_command_buffer, &rendering->info));
+
+                if (replay->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_VIEWPORT)
+                {
+                    VK_CALL(vkCmdSetViewportWithCount(replay->replay_command_buffer, 1,
+                            &replay->replay_viewport));
+                }
+
+                if (replay->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_SCISSOR)
+                {
+                    replay_scissor = replay->replay_scissor;
+                    if (replay->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_VIEWPORT)
+                    {
+                        replay_viewport = &replay->replay_viewport;
+                        top_left.x = max(replay_scissor.offset.x, (int)max(0.0f, replay_viewport->x));
+                        top_left.y = max(replay_scissor.offset.y, (int)max(0.0f,
+                                min(replay_viewport->y, replay_viewport->y + replay_viewport->height)));
+                        bottom_right.x = min((int)rendering->info.renderArea.extent.width,
+                                (int)max(0.0f, replay_viewport->x + replay_viewport->width));
+                        bottom_right.y = min((int)rendering->info.renderArea.extent.height,
+                                (int)max(0.0f, max(replay_viewport->y,
+                                replay_viewport->y + replay_viewport->height)));
+                        bottom_right.x = max(bottom_right.x, top_left.x);
+                        bottom_right.y = max(bottom_right.y, top_left.y);
+                        replay_scissor.offset = top_left;
+                        replay_scissor.extent.width = min(replay_scissor.extent.width,
+                                (uint32_t)(bottom_right.x - top_left.x));
+                        replay_scissor.extent.height = min(replay_scissor.extent.height,
+                                (uint32_t)(bottom_right.y - top_left.y));
+                    }
+                    VK_CALL(vkCmdSetScissorWithCount(replay->replay_command_buffer, 1, &replay_scissor));
+                }
+
+                if (replay->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_TOPOLOGY)
+                {
+                    VK_CALL(vkCmdSetPrimitiveTopology(replay->replay_command_buffer,
+                            replay->replay_primitive_topology));
+                }
+
+                VK_CALL(vkCmdDraw(replay->replay_command_buffer,
+                        replay->replay_draw[0], replay->replay_draw[1],
+                        replay->replay_draw[2], replay->replay_draw[3]));
+                VK_CALL(vkCmdEndRendering(replay->replay_command_buffer));
+            }
 
             if ((vr = VK_CALL(vkEndCommandBuffer(replay->replay_command_buffer))) < 0)
             {
@@ -25373,7 +25441,8 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_ExecuteCommandLists(ID3D12CommandQue
                         snapshot_index++)
                 {
                     snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
-                    if (snapshot->deferred_compute_dispatch && snapshot->replay_iteration_index == iter &&
+                    if ((snapshot->deferred_compute_dispatch || snapshot->deferred_graphics_draw) &&
+                            snapshot->replay_iteration_index == iter &&
                             snapshot->vk_command_buffer == cmd_list->cmd.iterations[iter].vk_command_buffer)
                         num_command_buffers++;
                 }
