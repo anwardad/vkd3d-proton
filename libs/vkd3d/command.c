@@ -10415,6 +10415,11 @@ static bool d3d12_command_list_capture_bounded_graphics_vertex_buffers(
         if (!(snapshot->replay_vertex_buffer_mask & (1u << i)))
             continue;
 
+        /* A deferred replay must not introduce null Vulkan vertex-buffer bindings.
+         * Preserve the ordinary command path for unbound or empty D3D12 views. */
+        if (!dynamic_state->vertex_buffers[i] || !dynamic_state->vertex_sizes[i])
+            return false;
+
         stride_align_mask = graphics->vertex_buffer_stride_align_mask[i];
         if (snapshot->replay_vertex_offsets[i] & stride_align_mask)
         {
