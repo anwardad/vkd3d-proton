@@ -1209,9 +1209,12 @@ void test_update_compute_descriptor_heap_after_closing_command_list(void)
             get_gpu_descriptor_handle(&context, descriptor_heap, 7));
     ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
 
-    /* A second deferred dispatch must retain its own root-constant offset. */
-    ID3D12GraphicsCommandList_SetComputeRoot32BitConstant(command_list, 0, 16, 0);
-    ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
+    /* Fill all seven replay slots with different root-constant offsets. */
+    for (i = 1; i < 7; i++)
+    {
+        ID3D12GraphicsCommandList_SetComputeRoot32BitConstant(command_list, 0, i * sizeof(uint32_t), 0);
+        ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
+    }
 
     hr = ID3D12GraphicsCommandList_Close(command_list);
     ok(SUCCEEDED(hr), "Failed to close command list, hr %#x.\n", (int)hr);
@@ -1227,10 +1230,12 @@ void test_update_compute_descriptor_heap_after_closing_command_list(void)
     transition_sub_resource_state(command_list, output_buffer, 0,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
     get_buffer_readback_with_command_list(output_buffer, DXGI_FORMAT_R32_UINT, &rb, queue, command_list);
-    value = get_readback_uint(&rb, 0, 0, 0);
-    ok(value == after_data, "Got %#x, expected %#x after post-Close SRV update.\n", value, after_data);
-    value = get_readback_uint(&rb, 4, 0, 0);
-    ok(value == after_data, "Got %#x, expected %#x from the second deferred dispatch.\n", value, after_data);
+    for (i = 0; i < 7; i++)
+    {
+        value = get_readback_uint(&rb, i, 0, 0);
+        ok(value == after_data, "Dispatch %u wrote %#x, expected %#x after post-Close SRV update.\n",
+                i, value, after_data);
+    }
     release_resource_readback(&rb);
 
     ID3D12Resource_Release(cb_buffer);
