@@ -5136,6 +5136,18 @@ bool d3d12_descriptor_heap_get_bounded_payload(const struct d3d12_descriptor_hea
     return valid;
 }
 
+/* Track logical writes even for descriptors, such as RTAS entries, which do
+ * not have a regular Vulkan descriptor payload in the bounded mirror. */
+static void d3d12_descriptor_heap_mark_bounded_payload_modified(
+        struct d3d12_descriptor_heap *heap, uint32_t descriptor_index)
+{
+    struct vkd3d_bounded_descriptor_payload *payload;
+
+    payload = d3d12_descriptor_heap_get_bounded_payload_ptr(heap, 0, descriptor_index, true);
+    if (payload)
+        payload->mutation_version = d3d12_descriptor_heap_get_mutation_version(heap) + 1;
+}
+
 static void d3d12_descriptor_heap_store_bounded_payload(
         struct d3d12_descriptor_heap *heap, uint32_t set_index,
         const VkWriteDescriptorSet *write, uint32_t element)
@@ -5205,7 +5217,11 @@ static void d3d12_descriptor_heap_capture_bounded_payloads(
             continue;
 
         for (element = 0; element < writes[i].descriptorCount; element++)
+        {
+            d3d12_descriptor_heap_mark_bounded_payload_modified(heap,
+                    writes[i].dstArrayElement + element);
             d3d12_descriptor_heap_store_bounded_payload(heap, set_index, &writes[i], element);
+        }
     }
 }
 
@@ -5220,6 +5236,8 @@ static void d3d12_descriptor_heap_copy_bounded_payloads(
 
     if (!dst_heap->bounded_payload_lock_initialized || !src_heap->bounded_payload_lock_initialized)
         return;
+
+    d3d12_descriptor_heap_mark_bounded_payload_modified(dst_heap, dst_index);
 
     while (set_info_mask)
     {
@@ -6387,6 +6405,7 @@ static void d3d12_descriptor_heap_write_null_descriptor_template(vkd3d_cpu_descr
     va = desc.heap->raw_va_aux_buffer.host_ptr;
     if (va)
         va[offset] = 0;
+    d3d12_descriptor_heap_mark_bounded_payload_modified(desc.heap, offset);
     d3d12_descriptor_heap_mark_modified(desc.heap);
 
     /* Notify descriptor QA that we have a universal null descriptor. */
@@ -7816,7 +7835,10 @@ void d3d12_desc_create_srv(vkd3d_cpu_descriptor_va_t desc_va,
     {
         struct d3d12_desc_split d = d3d12_desc_decode_va(desc_va);
         if (d3d12_desc_split_is_valid(&d))
+        {
+            d3d12_descriptor_heap_mark_bounded_payload_modified(d.heap, d.offset);
             d3d12_descriptor_heap_mark_modified(d.heap);
+        }
     }
 }
 
@@ -9238,6 +9260,7 @@ void d3d12_desc_create_sampler(vkd3d_cpu_descriptor_va_t desc_va,
     vkd3d_descriptor_debug_write_descriptor(d.heap->descriptor_heap_info.host_ptr,
             d.heap->cookie, d.offset,
             VKD3D_DESCRIPTOR_QA_TYPE_SAMPLER_BIT, d.view->qa_cookie);
+    d3d12_descriptor_heap_mark_bounded_payload_modified(d.heap, d.offset);
     d3d12_descriptor_heap_mark_modified(d.heap);
 }
 
