@@ -1072,6 +1072,7 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     context.root_signature = create_texture_root_signature(context.device,
             D3D12_SHADER_VISIBILITY_PIXEL, 0, 0);
     memset(&input_element, 0, sizeof(input_element));
+    memset(&input_layout, 0, sizeof(input_layout));
     input_element.SemanticName = "POSITION";
     input_element.Format = DXGI_FORMAT_R32G32_FLOAT;
     input_element.InputSlot = 0;

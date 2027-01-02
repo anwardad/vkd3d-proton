@@ -10418,14 +10418,14 @@ static bool d3d12_command_list_capture_bounded_graphics_vertex_buffers(
         stride_align_mask = graphics->vertex_buffer_stride_align_mask[i];
         if (snapshot->replay_vertex_offsets[i] & stride_align_mask)
         {
-            FIXME("Binding VBO at offset %"PRIu64", but required alignment is %u.\\n",
+            FIXME("Binding VBO at offset %"PRIu64", but required alignment is %u.\n",
                     snapshot->replay_vertex_offsets[i], stride_align_mask + 1);
             snapshot->replay_vertex_offsets[i] &= ~(VkDeviceSize)stride_align_mask;
         }
 
         if (snapshot->replay_vertex_strides[i] & stride_align_mask)
         {
-            FIXME("Binding VBO with stride %"PRIu64", but required alignment is %u.\\n",
+            FIXME("Binding VBO with stride %"PRIu64", but required alignment is %u.\n",
                     snapshot->replay_vertex_strides[i], stride_align_mask + 1);
             snapshot->replay_vertex_strides[i] =
                     (snapshot->replay_vertex_strides[i] + stride_align_mask) &
