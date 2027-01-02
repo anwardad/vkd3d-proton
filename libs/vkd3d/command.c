@@ -8426,6 +8426,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
     struct d3d12_command_list *cmd_list;
     const struct vkd3d_vk_device_procs *vk_procs;
     struct vkd3d_bounded_descriptor_snapshot *snapshot, *replay;
+    const struct vkd3d_vk_device_procs *vk_procs;
     const struct vkd3d_bindless_state *bindless_state;
     const struct d3d12_bind_point_layout *bind_point_layout;
     const struct vkd3d_shader_root_constant *root_constant;
@@ -8447,6 +8448,7 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
         if (!allocator)
             continue;
 
+        vk_procs = &cmd_list->device->vk_procs;
         vk_procs = &cmd_list->device->vk_procs;
         bindless_state = &cmd_list->device->bindless_state;
         for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
