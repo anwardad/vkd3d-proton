@@ -1090,6 +1090,8 @@ void test_update_compute_descriptor_heap_after_closing_command_list(void)
     root_parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
     descriptor_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    /* t0 is replaced after Close, so this descriptor range must be volatile. */
+    descriptor_ranges[1].Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
     descriptor_ranges[1].NumDescriptors = 2;
     descriptor_ranges[1].BaseShaderRegister = 0;
     descriptor_ranges[1].OffsetInDescriptorsFromTableStart = 0;
