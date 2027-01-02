@@ -2974,6 +2974,11 @@ struct vkd3d_bounded_descriptor_snapshot
     VkPipeline replay_pipeline;
     uint32_t replay_dispatch[3];
     uint32_t replay_draw[4];
+    uint32_t replay_indexed_draw[5];
+    VkBuffer replay_index_buffer;
+    VkDeviceSize replay_index_offset;
+    VkDeviceSize replay_index_size;
+    VkIndexType replay_index_type;
     uint32_t replay_root_constants[D3D12_MAX_ROOT_COST];
     uint32_t replay_iteration_index;
     unsigned int replay_submission_cookie;
@@ -2985,6 +2990,7 @@ struct vkd3d_bounded_descriptor_snapshot
     uint32_t replay_dynamic_flags;
     bool deferred_compute_dispatch;
     bool deferred_graphics_draw;
+    bool replay_indexed_graphics_draw;
 };
 
 #define VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY 32

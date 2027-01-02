@@ -8618,9 +8618,28 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
                             replay->replay_primitive_topology));
                 }
 
-                VK_CALL(vkCmdDraw(replay->replay_command_buffer,
-                        replay->replay_draw[0], replay->replay_draw[1],
-                        replay->replay_draw[2], replay->replay_draw[3]));
+                if (replay->replay_indexed_graphics_draw)
+                {
+                    if (!replay->replay_index_buffer || !replay->replay_index_size)
+                    {
+                        WARN("Deferred indexed graphics replay is missing its index buffer.\n");
+                        return false;
+                    }
+
+                    VK_CALL(vkCmdBindIndexBuffer2KHR(replay->replay_command_buffer,
+                            replay->replay_index_buffer, replay->replay_index_offset,
+                            replay->replay_index_size, replay->replay_index_type));
+                    VK_CALL(vkCmdDrawIndexed(replay->replay_command_buffer,
+                            replay->replay_indexed_draw[0], replay->replay_indexed_draw[1],
+                            replay->replay_indexed_draw[2], (int32_t)replay->replay_indexed_draw[3],
+                            replay->replay_indexed_draw[4]));
+                }
+                else
+                {
+                    VK_CALL(vkCmdDraw(replay->replay_command_buffer,
+                            replay->replay_draw[0], replay->replay_draw[1],
+                            replay->replay_draw[2], replay->replay_draw[3]));
+                }
                 VK_CALL(vkCmdEndRendering(replay->replay_command_buffer));
             }
 
@@ -10503,16 +10522,21 @@ static bool d3d12_command_list_update_index_buffer(struct d3d12_command_list *li
 }
 
 static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_command_list_iface *iface,
-        UINT index_count_per_instance, UINT instance_count, UINT start_vertex_location,
+        UINT index_count_per_instance, UINT instance_count, UINT start_index_location,
         INT base_vertex_location, UINT start_instance_location)
 {
     struct d3d12_command_list *list = impl_from_ID3D12GraphicsCommandList(iface);
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
+    const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
+    struct vkd3d_bounded_descriptor_snapshot *snapshot = NULL;
+    const struct d3d12_bind_point_layout *bind_point_layout;
     struct vkd3d_scratch_allocation scratch;
+    VkCommandBuffer draw_command_buffer;
+    bool defer_draw, snapshot_captured = false;
 
-    TRACE("iface %p, index_count_per_instance %u, instance_count %u, start_vertex_location %u, "
+    TRACE("iface %p, index_count_per_instance %u, instance_count %u, start_index_location %u, "
             "base_vertex_location %d, start_instance_location %u.\n",
-            iface, index_count_per_instance, instance_count, start_vertex_location,
+            iface, index_count_per_instance, instance_count, start_index_location,
             base_vertex_location, start_instance_location);
 
     d3d12_command_list_flush_dgc_batch(list);
@@ -10525,7 +10549,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
         union vkd3d_predicate_command_direct_args args;
         args.draw_indexed.indexCount = index_count_per_instance;
         args.draw_indexed.instanceCount = instance_count;
-        args.draw_indexed.firstIndex = start_vertex_location;
+        args.draw_indexed.firstIndex = start_index_location;
         args.draw_indexed.vertexOffset = base_vertex_location;
         args.draw_indexed.firstInstance = start_instance_location;
 
@@ -10533,16 +10557,93 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
             return;
     }
 
-    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS, false))
+    defer_draw = list->index_buffer.buffer && list->index_buffer.size &&
+            d3d12_command_list_can_defer_bounded_graphics_draw(list);
+    if (!d3d12_command_list_begin_render_pass(list, VKD3D_PIPELINE_TYPE_GRAPHICS, defer_draw))
     {
         WARN("Failed to begin render pass, ignoring draw call.\n");
         return;
     }
 
-    if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
+    if (defer_draw &&
+            d3d12_command_list_capture_bounded_descriptor_snapshot_internal(
+                    list, &list->graphics_bindings, false, true))
     {
-        WARN("Failed to capture bounded descriptor snapshot for draw.\n");
-        return;
+        snapshot = &list->allocator->bounded_descriptor_snapshots[
+                list->allocator->bounded_descriptor_snapshot_count - 1];
+        snapshot_captured = true;
+
+        if (list->current_pipeline &&
+                d3d12_command_list_capture_bounded_graphics_rendering_info(list, snapshot))
+        {
+            snapshot->replay_pipeline = list->current_pipeline;
+            snapshot->replay_indexed_draw[0] = index_count_per_instance;
+            snapshot->replay_indexed_draw[1] = instance_count;
+            snapshot->replay_indexed_draw[2] = start_index_location;
+            snapshot->replay_indexed_draw[3] = (uint32_t)base_vertex_location;
+            snapshot->replay_indexed_draw[4] = start_instance_location;
+            snapshot->replay_indexed_graphics_draw = true;
+            snapshot->replay_index_buffer = list->index_buffer.buffer;
+            snapshot->replay_index_offset = list->index_buffer.offset;
+            snapshot->replay_index_size = list->index_buffer.size;
+            snapshot->replay_index_type = list->index_buffer.vk_type;
+            snapshot->replay_iteration_index = list->cmd.iteration_count - 1;
+            snapshot->replay_static_sampler_set = list->graphics_bindings.static_sampler_set;
+            snapshot->replay_dynamic_flags = list->dynamic_state.active_flags;
+            if (snapshot->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_VIEWPORT)
+                snapshot->replay_viewport = list->dynamic_state.viewports[0];
+            if (snapshot->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_SCISSOR)
+                snapshot->replay_scissor = list->dynamic_state.scissors[0];
+            if (snapshot->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_TOPOLOGY)
+                snapshot->replay_primitive_topology = list->dynamic_state.vk_primitive_topology;
+            memcpy(snapshot->replay_root_constants, list->graphics_bindings.root_constants,
+                    sizeof(snapshot->replay_root_constants));
+
+            draw_command_buffer = list->cmd.vk_command_buffer;
+            list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
+            d3d12_command_list_begin_new_sequence(list, false);
+
+            if (list->cmd.iteration_count > 1 &&
+                    list->cmd.iterations[snapshot->replay_iteration_index].vk_command_buffer ==
+                    draw_command_buffer)
+            {
+                snapshot->deferred_graphics_draw = true;
+                VKD3D_BREADCRUMB_AUX32(index_count_per_instance);
+                VKD3D_BREADCRUMB_AUX32(instance_count);
+                VKD3D_BREADCRUMB_AUX32(start_index_location);
+                VKD3D_BREADCRUMB_AUX32(base_vertex_location);
+                VKD3D_BREADCRUMB_AUX32(start_instance_location);
+                VKD3D_BREADCRUMB_COMMAND(DRAW_INDEXED);
+                return;
+            }
+
+            list->cmd.suspend_resume.block_resume = false;
+            list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
+            vkd3d_free(snapshot->replay_rendering_info);
+            snapshot->replay_rendering_info = NULL;
+        }
+    }
+
+    if (defer_draw)
+    {
+        d3d12_command_list_update_dynamic_state(list);
+        d3d12_command_list_update_descriptors(list);
+    }
+
+    if (!snapshot_captured)
+    {
+        if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->graphics_bindings, false))
+        {
+            WARN("Failed to capture bounded descriptor snapshot for draw.\n");
+            return;
+        }
+    }
+    else
+    {
+        bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature, snapshot->pipeline_type);
+        VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                bind_point_layout->vk_pipeline_layout, 0, bindless_state->legacy.set_count,
+                snapshot->vk_descriptor_sets, 0, NULL));
     }
 
     list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
@@ -10551,17 +10652,18 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
 
     if (!list->predication.fallback_enabled)
         VK_CALL(vkCmdDrawIndexed(list->cmd.vk_command_buffer, index_count_per_instance,
-                instance_count, start_vertex_location, base_vertex_location, start_instance_location));
+                instance_count, start_index_location, base_vertex_location, start_instance_location));
     else
         VK_CALL(vkCmdDrawIndexedIndirect(list->cmd.vk_command_buffer, scratch.buffer, scratch.offset, 1, 0));
 
     VKD3D_BREADCRUMB_AUX32(index_count_per_instance);
     VKD3D_BREADCRUMB_AUX32(instance_count);
-    VKD3D_BREADCRUMB_AUX32(start_vertex_location);
+    VKD3D_BREADCRUMB_AUX32(start_index_location);
     VKD3D_BREADCRUMB_AUX32(base_vertex_location);
     VKD3D_BREADCRUMB_AUX32(start_instance_location);
     VKD3D_BREADCRUMB_COMMAND(DRAW_INDEXED);
 }
+
 
 static void d3d12_command_list_check_pre_compute_barrier(
         struct d3d12_command_list *list, VkPipelineStageFlagBits2 vk_dst_stage)
