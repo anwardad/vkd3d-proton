@@ -5149,6 +5149,7 @@ static void d3d12_descriptor_heap_store_bounded_payload(
 
     memset(payload, 0, sizeof(*payload));
     payload->descriptor_type = write->descriptorType;
+    payload->mutation_version = d3d12_descriptor_heap_get_mutation_version(heap) + 1;
 
     switch (write->descriptorType)
     {
@@ -5240,6 +5241,8 @@ static void d3d12_descriptor_heap_copy_bounded_payloads(
                 *dst_payload = payload;
             else
                 memset(dst_payload, 0, sizeof(*dst_payload));
+
+            dst_payload->mutation_version = d3d12_descriptor_heap_get_mutation_version(dst_heap) + 1;
         }
     }
 }
