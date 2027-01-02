@@ -8448,7 +8448,7 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
      * was captured (for example, a descriptor write after command-list Close). */
     if (!d3d12_command_allocator_materialize_bounded_descriptor_snapshot(allocator, snapshot))
     {
-        WARN("Failed to materialize bounded descriptor snapshot before binding.\\n");
+        WARN("Failed to materialize bounded descriptor snapshot before binding.\n");
         return false;
     }
 
