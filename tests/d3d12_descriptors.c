@@ -1108,6 +1108,8 @@ void test_update_compute_descriptor_heap_after_closing_command_list(void)
     root_parameters[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
     descriptor_ranges[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+    /* Keep this table in the descriptor-table path instead of hoisting its single CBV. */
+    descriptor_ranges[3].Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
     descriptor_ranges[3].NumDescriptors = 1;
     descriptor_ranges[3].BaseShaderRegister = 0;
     descriptor_ranges[3].OffsetInDescriptorsFromTableStart = 0;
