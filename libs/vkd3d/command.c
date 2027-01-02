@@ -9257,7 +9257,6 @@ static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_c
             !root_signature || !bindings->descriptor_table_set_mask ||
             !root_signature->descriptor_table_count ||
             list->cmd.iteration_count != 1 ||
-            list->cmd.estimated_cost != 0 ||
             list->cmd.active_non_inline_running_queries ||
             list->cmd.observes_indirect_argument_barrier ||
             list->cmd.has_post_indirect_barrier_work ||
