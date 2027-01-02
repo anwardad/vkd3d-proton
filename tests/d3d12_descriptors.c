@@ -1069,9 +1069,9 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     };
     static const float vertex_data[][6] =
     {
-        {-1.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f},
-        { 3.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0.0f},
-        {-1.0f,  3.0f, 0.0f, 1.0f, 0.0f, 1.0f},
+        {-1.0f,  1.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        { 3.0f,  1.0f, 0.0f, 1.0f, 1.0f, 0.0f},
+        {-1.0f, -3.0f, 0.0f, 1.0f, 0.0f, 1.0f},
     };
 
     memset(&desc, 0, sizeof(desc));
