@@ -1154,7 +1154,7 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     memset(&vertex_buffer_view, 0, sizeof(vertex_buffer_view));
     vertex_buffer_view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(vertex_buffer);
     vertex_buffer_view.SizeInBytes = sizeof(vertex_data);
-    vertex_buffer_view.StrideInBytes = sizeof(float) * 2;
+    vertex_buffer_view.StrideInBytes = sizeof(vertex_data[0]);
     ID3D12GraphicsCommandList_IASetVertexBuffers(command_list, 0, 1, &vertex_buffer_view);
     memset(&index_buffer_view, 0, sizeof(index_buffer_view));
     index_buffer_view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(index_buffer);
@@ -1186,6 +1186,147 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     ID3D12DescriptorHeap_Release(heap);
     ID3D12Resource_Release(vertex_buffer);
     ID3D12Resource_Release(index_buffer);
+    ID3D12Resource_Release(green_texture);
+    ID3D12Resource_Release(red_texture);
+    destroy_test_context(&context);
+}
+
+void test_update_descriptor_heap_after_closing_command_list_vertex_buffer(void)
+{
+    ID3D12Resource *red_texture, *green_texture, *vertex_buffer;
+    ID3D12GraphicsCommandList *command_list;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
+    D3D12_VERTEX_BUFFER_VIEW vertex_buffer_view;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline_state_desc;
+    D3D12_INPUT_LAYOUT_DESC input_layout;
+    ID3D12DescriptorHeap *cpu_heap, *heap;
+    D3D12_SUBRESOURCE_DATA texture_data;
+    struct test_context_desc desc;
+    struct resource_readback rb;
+    struct test_context context;
+    ID3D12CommandQueue *queue;
+    unsigned int value;
+    HRESULT hr;
+
+#include "shaders/command/headers/fractional_viewports_vs.h"
+#include "shaders/descriptors/headers/update_descriptor_heap_after_closing.h"
+
+    static const float white[] = {1.0f, 1.0f, 1.0f, 1.0f};
+    static const unsigned int red_data[] = {0xff0000ff};
+    static const unsigned int green_data[] = {0xff00ff00};
+    static const D3D12_INPUT_ELEMENT_DESC input_layout_desc[] =
+    {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0,
+                D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 16,
+                D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    static const float vertex_data[][6] =
+    {
+        {-1.0f,  1.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        { 3.0f,  1.0f, 0.0f, 1.0f, 1.0f, 0.0f},
+        {-1.0f, -3.0f, 0.0f, 1.0f, 0.0f, 1.0f},
+    };
+
+    memset(&desc, 0, sizeof(desc));
+    desc.no_root_signature = true;
+    if (!init_test_context(&context, &desc))
+        return;
+    command_list = context.list;
+    queue = context.queue;
+
+    context.root_signature = create_texture_root_signature(context.device,
+            D3D12_SHADER_VISIBILITY_PIXEL, 0,
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
+    input_layout.pInputElementDescs = input_layout_desc;
+    input_layout.NumElements = ARRAY_SIZE(input_layout_desc);
+    init_pipeline_state_desc(&pipeline_state_desc, context.root_signature,
+            context.render_target_desc.Format, &fractional_viewports_vs_dxbc,
+            &update_descriptor_heap_after_closing_dxbc, &input_layout);
+    context.pipeline_state = NULL;
+    hr = ID3D12Device_CreateGraphicsPipelineState(context.device, &pipeline_state_desc,
+            &IID_ID3D12PipelineState, (void **)&context.pipeline_state);
+    ok(SUCCEEDED(hr), "Failed to create non-indexed vertex-buffer replay pipeline, hr %#x.\n", (int)hr);
+    if (FAILED(hr))
+    {
+        destroy_test_context(&context);
+        return;
+    }
+
+    heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1);
+    cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
+
+    cpu_heap = create_cpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1);
+
+    red_texture = create_default_texture(context.device, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+            0, D3D12_RESOURCE_STATE_COPY_DEST);
+    texture_data.pData = red_data;
+    texture_data.RowPitch = sizeof(*red_data);
+    texture_data.SlicePitch = texture_data.RowPitch;
+    upload_texture_data(red_texture, &texture_data, 1, queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, red_texture,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+    green_texture = create_default_texture(context.device, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+            0, D3D12_RESOURCE_STATE_COPY_DEST);
+    texture_data.pData = green_data;
+    upload_texture_data(green_texture, &texture_data, 1, queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, green_texture,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+    vertex_buffer = create_default_buffer(context.device, sizeof(vertex_data),
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(vertex_buffer, 0, sizeof(vertex_data), vertex_data, queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, vertex_buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+
+    ID3D12Device_CreateShaderResourceView(context.device, red_texture, NULL,
+            get_cpu_descriptor_handle(&context, cpu_heap, 0));
+    ID3D12Device_CopyDescriptorsSimple(context.device, 1,
+            get_cpu_sampler_handle(&context, heap, 0),
+            get_cpu_sampler_handle(&context, cpu_heap, 0),
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    ID3D12GraphicsCommandList_ClearRenderTargetView(command_list, context.rtv, white, 0, NULL);
+    ID3D12GraphicsCommandList_OMSetRenderTargets(command_list, 1, &context.rtv, false, NULL);
+    ID3D12GraphicsCommandList_SetGraphicsRootSignature(command_list, context.root_signature);
+    ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &heap);
+    ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(command_list, 0,
+            ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap));
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(command_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    memset(&vertex_buffer_view, 0, sizeof(vertex_buffer_view));
+    vertex_buffer_view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(vertex_buffer);
+    vertex_buffer_view.SizeInBytes = sizeof(vertex_data);
+    vertex_buffer_view.StrideInBytes = sizeof(vertex_data[0]);
+    ID3D12GraphicsCommandList_IASetVertexBuffers(command_list, 0, 1, &vertex_buffer_view);
+    ID3D12GraphicsCommandList_RSSetViewports(command_list, 1, &context.viewport);
+    ID3D12GraphicsCommandList_RSSetScissorRects(command_list, 1, &context.scissor_rect);
+    ID3D12GraphicsCommandList_DrawInstanced(command_list, 3, 1, 0, 0);
+
+    hr = ID3D12GraphicsCommandList_Close(command_list);
+    ok(SUCCEEDED(hr), "Failed to close command list, hr %#x.\n", (int)hr);
+
+    /* Update the descriptor heap used by the closed command list. */
+    ID3D12Device_CreateShaderResourceView(context.device, green_texture, NULL, cpu_handle);
+
+    exec_command_list(queue, command_list);
+    wait_queue_idle(context.device, queue);
+    reset_command_list(command_list, context.allocator);
+
+    transition_resource_state(command_list, context.render_target,
+            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_texture_readback_with_command_list(context.render_target, 0, &rb, queue, command_list);
+    value = get_readback_uint(&rb, 0, 0, 0);
+    ok(value == 0xff00ff00, "Got unexpected value %#x.\n", value);
+    release_resource_readback(&rb);
+
+    ID3D12DescriptorHeap_Release(cpu_heap);
+    ID3D12DescriptorHeap_Release(heap);
+    ID3D12Resource_Release(vertex_buffer);
     ID3D12Resource_Release(green_texture);
     ID3D12Resource_Release(red_texture);
     destroy_test_context(&context);

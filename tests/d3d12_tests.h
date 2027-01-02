@@ -128,6 +128,7 @@ decl_test(test_update_root_descriptors);
 decl_test(test_update_descriptor_tables);
 decl_test(test_update_descriptor_heap_after_closing_command_list);
 decl_test(test_update_descriptor_heap_after_closing_command_list_indexed);
+decl_test(test_update_descriptor_heap_after_closing_command_list_vertex_buffer);
 decl_test(test_bounded_execute_indirect_descriptor_table);
 decl_test(test_bounded_raw_uav_first_element);
 decl_test(test_bounded_execute_indirect_dispatch_descriptor_table);
