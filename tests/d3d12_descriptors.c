@@ -1035,6 +1035,202 @@ void test_update_descriptor_heap_after_closing_command_list(void)
     destroy_test_context(&context);
 }
 
+void test_update_compute_descriptor_heap_after_closing_command_list(void)
+{
+    struct cb_data
+    {
+        struct uvec4 srv_size[2];
+        struct uvec4 uav_size[2];
+    };
+
+    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_DESCRIPTOR_RANGE descriptor_ranges[4];
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
+    D3D12_CONSTANT_BUFFER_VIEW_DESC cbv_desc;
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
+    ID3D12GraphicsCommandList *command_list;
+    D3D12_ROOT_PARAMETER root_parameters[5];
+    ID3D12Resource *source_before, *source_after;
+    ID3D12Resource *output_buffer, *uav_buffer, *cb_buffer;
+    ID3D12DescriptorHeap *descriptor_heap;
+    struct resource_readback rb;
+    struct test_context context;
+    ID3D12CommandQueue *queue;
+    struct cb_data cb_data;
+    ID3D12Device *device;
+    const uint32_t before_data = 13;
+    const uint32_t after_data = 29;
+    uint32_t value;
+    unsigned int i;
+    HRESULT hr;
+
+#include "shaders/descriptors/headers/update_compute_descriptor_tables_buffer.h"
+
+    if (!init_compute_test_context(&context))
+        return;
+    device = context.device;
+    command_list = context.list;
+    queue = context.queue;
+
+    memset(root_parameters, 0, sizeof(root_parameters));
+    memset(descriptor_ranges, 0, sizeof(descriptor_ranges));
+
+    root_parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    root_parameters[0].Constants.ShaderRegister = 1;
+    root_parameters[0].Constants.Num32BitValues = 1;
+    root_parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    descriptor_ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    descriptor_ranges[0].NumDescriptors = 1;
+    descriptor_ranges[0].BaseShaderRegister = 0;
+    descriptor_ranges[0].OffsetInDescriptorsFromTableStart = 0;
+    root_parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_parameters[1].DescriptorTable.NumDescriptorRanges = 1;
+    root_parameters[1].DescriptorTable.pDescriptorRanges = &descriptor_ranges[0];
+    root_parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    descriptor_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    descriptor_ranges[1].NumDescriptors = 2;
+    descriptor_ranges[1].BaseShaderRegister = 0;
+    descriptor_ranges[1].OffsetInDescriptorsFromTableStart = 0;
+    root_parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_parameters[2].DescriptorTable.NumDescriptorRanges = 1;
+    root_parameters[2].DescriptorTable.pDescriptorRanges = &descriptor_ranges[1];
+    root_parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    descriptor_ranges[2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    descriptor_ranges[2].NumDescriptors = 4;
+    descriptor_ranges[2].BaseShaderRegister = 4;
+    descriptor_ranges[2].OffsetInDescriptorsFromTableStart = 0;
+    root_parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_parameters[3].DescriptorTable.NumDescriptorRanges = 1;
+    root_parameters[3].DescriptorTable.pDescriptorRanges = &descriptor_ranges[2];
+    root_parameters[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    descriptor_ranges[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+    descriptor_ranges[3].NumDescriptors = 1;
+    descriptor_ranges[3].BaseShaderRegister = 0;
+    descriptor_ranges[3].OffsetInDescriptorsFromTableStart = 0;
+    root_parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_parameters[4].DescriptorTable.NumDescriptorRanges = 1;
+    root_parameters[4].DescriptorTable.pDescriptorRanges = &descriptor_ranges[3];
+    root_parameters[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    root_signature_desc.NumParameters = ARRAY_SIZE(root_parameters);
+    root_signature_desc.pParameters = root_parameters;
+    root_signature_desc.NumStaticSamplers = 0;
+    root_signature_desc.pStaticSamplers = NULL;
+    root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+    hr = create_root_signature(device, &root_signature_desc, &context.root_signature);
+    ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\n", (int)hr);
+
+    context.pipeline_state = create_compute_pipeline_state(device, context.root_signature,
+            update_compute_descriptor_tables_buffer_dxbc);
+    if (!context.pipeline_state)
+    {
+        destroy_test_context(&context);
+        return;
+    }
+
+    source_before = create_default_buffer(device, sizeof(before_data),
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(source_before, 0, sizeof(before_data), &before_data, queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, source_before,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    source_after = create_default_buffer(device, sizeof(after_data),
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(source_after, 0, sizeof(after_data), &after_data, queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, source_after,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    output_buffer = create_default_buffer(device, 16,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    uav_buffer = create_default_buffer(device, 16,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    memset(&cb_data, 0, sizeof(cb_data));
+    cb_data.srv_size[0].x = 1;
+    cb_data.srv_size[1].x = 1;
+    cb_buffer = create_upload_buffer(device, sizeof(cb_data), &cb_data);
+
+    descriptor_heap = create_gpu_descriptor_heap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8);
+
+    memset(&srv_desc, 0, sizeof(srv_desc));
+    srv_desc.Format = DXGI_FORMAT_R32_UINT;
+    srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv_desc.Buffer.FirstElement = 0;
+    srv_desc.Buffer.NumElements = 1;
+    ID3D12Device_CreateShaderResourceView(device, source_before, &srv_desc,
+            get_cpu_descriptor_handle(&context, descriptor_heap, 1));
+    ID3D12Device_CreateShaderResourceView(device, source_before, &srv_desc,
+            get_cpu_descriptor_handle(&context, descriptor_heap, 2));
+
+    memset(&uav_desc, 0, sizeof(uav_desc));
+    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav_desc.Buffer.FirstElement = 0;
+    uav_desc.Buffer.NumElements = 4;
+    uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+    ID3D12Device_CreateUnorderedAccessView(device, output_buffer, NULL, &uav_desc,
+            get_cpu_descriptor_handle(&context, descriptor_heap, 0));
+
+    uav_desc.Format = DXGI_FORMAT_R32_UINT;
+    uav_desc.Buffer.NumElements = 1;
+    uav_desc.Buffer.Flags = 0;
+    for (i = 3; i < 7; i++)
+        ID3D12Device_CreateUnorderedAccessView(device, uav_buffer, NULL, &uav_desc,
+                get_cpu_descriptor_handle(&context, descriptor_heap, i));
+
+    cbv_desc.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(cb_buffer);
+    cbv_desc.SizeInBytes = align(sizeof(cb_data), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+    ID3D12Device_CreateConstantBufferView(device, &cbv_desc,
+            get_cpu_descriptor_handle(&context, descriptor_heap, 7));
+
+    ID3D12GraphicsCommandList_SetComputeRootSignature(command_list, context.root_signature);
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(command_list, 1, &descriptor_heap);
+    ID3D12GraphicsCommandList_SetPipelineState(command_list, context.pipeline_state);
+    ID3D12GraphicsCommandList_SetComputeRoot32BitConstant(command_list, 0, 0, 0);
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 1,
+            get_gpu_descriptor_handle(&context, descriptor_heap, 0));
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 2,
+            get_gpu_descriptor_handle(&context, descriptor_heap, 1));
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 3,
+            get_gpu_descriptor_handle(&context, descriptor_heap, 3));
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(command_list, 4,
+            get_gpu_descriptor_handle(&context, descriptor_heap, 7));
+    ID3D12GraphicsCommandList_Dispatch(command_list, 1, 1, 1);
+
+    hr = ID3D12GraphicsCommandList_Close(command_list);
+    ok(SUCCEEDED(hr), "Failed to close command list, hr %#x.\n", (int)hr);
+
+    /* Replace t0 after Close; the dispatch must read this new descriptor. */
+    ID3D12Device_CreateShaderResourceView(device, source_after, &srv_desc,
+            get_cpu_descriptor_handle(&context, descriptor_heap, 1));
+
+    exec_command_list(queue, command_list);
+    wait_queue_idle(device, queue);
+    reset_command_list(command_list, context.allocator);
+
+    transition_sub_resource_state(command_list, output_buffer, 0,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    get_buffer_readback_with_command_list(output_buffer, DXGI_FORMAT_R32_UINT, &rb, queue, command_list);
+    value = get_readback_uint(&rb, 0, 0, 0);
+    ok(value == after_data, "Got %#x, expected %#x after post-Close SRV update.\n", value, after_data);
+    release_resource_readback(&rb);
+
+    ID3D12Resource_Release(cb_buffer);
+    ID3D12Resource_Release(uav_buffer);
+    ID3D12Resource_Release(output_buffer);
+    ID3D12Resource_Release(source_after);
+    ID3D12Resource_Release(source_before);
+    ID3D12DescriptorHeap_Release(descriptor_heap);
+    destroy_test_context(&context);
+}
+
 void test_update_compute_descriptor_tables(void)
 {
     struct cb_data
