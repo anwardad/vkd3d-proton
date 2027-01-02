@@ -8786,7 +8786,10 @@ void d3d12_desc_create_uav(vkd3d_cpu_descriptor_va_t desc_va, struct d3d12_devic
     {
         struct d3d12_desc_split d = d3d12_desc_decode_va(desc_va);
         if (d3d12_desc_split_is_valid(&d))
+        {
+            d3d12_descriptor_heap_mark_bounded_payload_modified(d.heap, d.offset);
             d3d12_descriptor_heap_mark_modified(d.heap);
+        }
     }
 }
 
