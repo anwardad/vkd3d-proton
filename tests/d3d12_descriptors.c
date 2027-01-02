@@ -1089,9 +1089,10 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     init_pipeline_state_desc(&pipeline_state_desc, context.root_signature,
             context.render_target_desc.Format, &fractional_viewports_vs_dxbc,
             &update_descriptor_heap_after_closing_dxbc, &input_layout);
+    context.pipeline_state = NULL;
     hr = ID3D12Device_CreateGraphicsPipelineState(context.device, &pipeline_state_desc,
             &IID_ID3D12PipelineState, (void **)&context.pipeline_state);
-    ok(SUCCEEDED(hr), "Failed to create indexed vertex-buffer replay pipeline, hr %#x.\\n", (int)hr);
+    ok(SUCCEEDED(hr), "Failed to create indexed vertex-buffer replay pipeline, hr %#x.\n", (int)hr);
     if (FAILED(hr))
     {
         destroy_test_context(&context);
