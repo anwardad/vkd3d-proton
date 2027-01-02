@@ -1037,10 +1037,13 @@ void test_update_descriptor_heap_after_closing_command_list(void)
 
 void test_update_descriptor_heap_after_closing_command_list_indexed(void)
 {
-    ID3D12Resource *red_texture, *green_texture, *index_buffer;
+    ID3D12Resource *red_texture, *green_texture, *index_buffer, *vertex_buffer;
     ID3D12GraphicsCommandList *command_list;
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_handle;
     D3D12_INDEX_BUFFER_VIEW index_buffer_view;
+    D3D12_VERTEX_BUFFER_VIEW vertex_buffer_view;
+    D3D12_INPUT_ELEMENT_DESC input_element;
+    D3D12_INPUT_LAYOUT_DESC input_layout;
     ID3D12DescriptorHeap *cpu_heap, *heap;
     D3D12_SUBRESOURCE_DATA texture_data;
     struct test_context_desc desc;
@@ -1050,12 +1053,14 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     unsigned int value;
     HRESULT hr;
 
-#include "shaders/descriptors/headers/update_descriptor_heap_after_closing.h"
+#include "shaders/descriptors/headers/update_descriptor_heap_after_closing_vertex.h"
+#include "shaders/descriptors/headers/update_descriptor_heap_after_closing_pixel.h"
 
     static const float white[] = {1.0f, 1.0f, 1.0f, 1.0f};
     static const unsigned int red_data[] = {0xff0000ff};
     static const unsigned int green_data[] = {0xff00ff00};
     static const uint16_t index_data[] = {0, 1, 2};
+    static const float vertex_data[] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
 
     memset(&desc, 0, sizeof(desc));
     desc.no_root_signature = true;
@@ -1066,9 +1071,18 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
 
     context.root_signature = create_texture_root_signature(context.device,
             D3D12_SHADER_VISIBILITY_PIXEL, 0, 0);
-    context.pipeline_state = create_pipeline_state(context.device,
-            context.root_signature, context.render_target_desc.Format, NULL,
-            &update_descriptor_heap_after_closing_dxbc, NULL);
+    memset(&input_element, 0, sizeof(input_element));
+    input_element.SemanticName = "POSITION";
+    input_element.Format = DXGI_FORMAT_R32G32_FLOAT;
+    input_element.InputSlot = 0;
+    input_element.AlignedByteOffset = 0;
+    input_element.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    input_layout.pInputElementDescs = &input_element;
+    input_layout.NumElements = 1;
+    context.pipeline_state = create_pipeline_state_dxil(context.device,
+            context.root_signature, context.render_target_desc.Format,
+            &update_descriptor_heap_after_closing_vertex_dxil,
+            &update_descriptor_heap_after_closing_pixel_dxil, &input_layout);
 
     heap = create_gpu_descriptor_heap(context.device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1);
     cpu_handle = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
@@ -1100,6 +1114,13 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     transition_resource_state(command_list, index_buffer,
             D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDEX_BUFFER);
 
+    vertex_buffer = create_default_buffer(context.device, sizeof(vertex_data),
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    upload_buffer_data(vertex_buffer, 0, sizeof(vertex_data), vertex_data, queue, command_list);
+    reset_command_list(command_list, context.allocator);
+    transition_resource_state(command_list, vertex_buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+
     ID3D12Device_CreateShaderResourceView(context.device, red_texture, NULL,
             get_cpu_descriptor_handle(&context, cpu_heap, 0));
     ID3D12Device_CopyDescriptorsSimple(context.device, 1,
@@ -1115,6 +1136,11 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
     ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(command_list, 0,
             ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap));
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(command_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    memset(&vertex_buffer_view, 0, sizeof(vertex_buffer_view));
+    vertex_buffer_view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(vertex_buffer);
+    vertex_buffer_view.SizeInBytes = sizeof(vertex_data);
+    vertex_buffer_view.StrideInBytes = sizeof(float) * 2;
+    ID3D12GraphicsCommandList_IASetVertexBuffers(command_list, 0, 1, &vertex_buffer_view);
     memset(&index_buffer_view, 0, sizeof(index_buffer_view));
     index_buffer_view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(index_buffer);
     index_buffer_view.SizeInBytes = sizeof(index_data);
@@ -1143,6 +1169,7 @@ void test_update_descriptor_heap_after_closing_command_list_indexed(void)
 
     ID3D12DescriptorHeap_Release(cpu_heap);
     ID3D12DescriptorHeap_Release(heap);
+    ID3D12Resource_Release(vertex_buffer);
     ID3D12Resource_Release(index_buffer);
     ID3D12Resource_Release(green_texture);
     ID3D12Resource_Release(red_texture);

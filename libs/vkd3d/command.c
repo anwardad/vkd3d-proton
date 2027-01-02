@@ -8439,6 +8439,8 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
     const VkViewport *replay_viewport;
     uint64_t root_constant_mask;
     unsigned int root_parameter_index;
+    struct vkd3d_bitmask_range vertex_buffer_range;
+    uint32_t update_vertex_buffers;
     size_t snapshot_index;
     unsigned int i;
     VkResult vr;
@@ -8616,6 +8618,21 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
                 {
                     VK_CALL(vkCmdSetPrimitiveTopology(replay->replay_command_buffer,
                             replay->replay_primitive_topology));
+                }
+
+                if (replay->replay_vertex_buffer_mask)
+                {
+                    update_vertex_buffers = replay->replay_vertex_buffer_mask;
+                    while (update_vertex_buffers)
+                    {
+                        vertex_buffer_range = vkd3d_bitmask_iter32_range(&update_vertex_buffers);
+                        VK_CALL(vkCmdBindVertexBuffers2(replay->replay_command_buffer,
+                                vertex_buffer_range.offset, vertex_buffer_range.count,
+                                replay->replay_vertex_buffers + vertex_buffer_range.offset,
+                                replay->replay_vertex_offsets + vertex_buffer_range.offset,
+                                replay->replay_vertex_sizes + vertex_buffer_range.offset,
+                                replay->replay_vertex_strides + vertex_buffer_range.offset));
+                    }
                 }
 
                 if (replay->replay_indexed_graphics_draw)
@@ -10300,7 +10317,7 @@ static bool d3d12_command_list_can_defer_bounded_graphics_draw(struct d3d12_comm
             bindings->root_descriptor_dirty_mask ||
             (root_signature->static_sampler_count && !bindings->static_sampler_set) ||
             !list->state || !d3d12_pipeline_state_is_graphics(list->state) ||
-            list->state->graphics.vertex_buffer_mask || list->state->graphics.xfb_buffer_count ||
+            list->state->graphics.xfb_buffer_count ||
             list->dynamic_state.multiple_viewports ||
             (list->dynamic_state.active_flags & ~supported_dynamic_flags))
         return false;
@@ -10370,6 +10387,55 @@ static bool d3d12_command_list_capture_bounded_graphics_rendering_info(
     return true;
 }
 
+static bool d3d12_command_list_capture_bounded_graphics_vertex_buffers(
+        struct d3d12_command_list *list, struct vkd3d_bounded_descriptor_snapshot *snapshot)
+{
+    const struct d3d12_graphics_pipeline_state *graphics = &list->state->graphics;
+    const struct vkd3d_dynamic_state *dynamic_state = &list->dynamic_state;
+    uint32_t stride_align_mask;
+    unsigned int i;
+
+    snapshot->replay_vertex_buffer_mask = graphics->vertex_buffer_mask;
+    if (snapshot->replay_vertex_buffer_mask &&
+            !(dynamic_state->active_flags & VKD3D_DYNAMIC_STATE_VERTEX_BUFFER_STRIDE))
+        return false;
+
+    memcpy(snapshot->replay_vertex_buffers, dynamic_state->vertex_buffers,
+            sizeof(snapshot->replay_vertex_buffers));
+    memcpy(snapshot->replay_vertex_offsets, dynamic_state->vertex_offsets,
+            sizeof(snapshot->replay_vertex_offsets));
+    memcpy(snapshot->replay_vertex_sizes, dynamic_state->vertex_sizes,
+            sizeof(snapshot->replay_vertex_sizes));
+    memcpy(snapshot->replay_vertex_strides, dynamic_state->vertex_strides,
+            sizeof(snapshot->replay_vertex_strides));
+
+    /* Match the offset and stride fixups performed by the ordinary dynamic-state path. */
+    for (i = 0; i < D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT; i++)
+    {
+        if (!(snapshot->replay_vertex_buffer_mask & (1u << i)))
+            continue;
+
+        stride_align_mask = graphics->vertex_buffer_stride_align_mask[i];
+        if (snapshot->replay_vertex_offsets[i] & stride_align_mask)
+        {
+            FIXME("Binding VBO at offset %"PRIu64", but required alignment is %u.\\n",
+                    snapshot->replay_vertex_offsets[i], stride_align_mask + 1);
+            snapshot->replay_vertex_offsets[i] &= ~(VkDeviceSize)stride_align_mask;
+        }
+
+        if (snapshot->replay_vertex_strides[i] & stride_align_mask)
+        {
+            FIXME("Binding VBO with stride %"PRIu64", but required alignment is %u.\\n",
+                    snapshot->replay_vertex_strides[i], stride_align_mask + 1);
+            snapshot->replay_vertex_strides[i] =
+                    (snapshot->replay_vertex_strides[i] + stride_align_mask) &
+                    ~(VkDeviceSize)stride_align_mask;
+        }
+    }
+
+    return true;
+}
+
 static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_list_iface *iface,
         UINT vertex_count_per_instance, UINT instance_count, UINT start_vertex_location,
         UINT start_instance_location)
@@ -10418,6 +10484,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawInstanced(d3d12_command_lis
         snapshot_captured = true;
 
         if (list->current_pipeline &&
+                d3d12_command_list_capture_bounded_graphics_vertex_buffers(list, snapshot) &&
                 d3d12_command_list_capture_bounded_graphics_rendering_info(list, snapshot))
         {
             snapshot->replay_pipeline = list->current_pipeline;
@@ -10574,6 +10641,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_DrawIndexedInstanced(d3d12_comm
         snapshot_captured = true;
 
         if (list->current_pipeline &&
+                d3d12_command_list_capture_bounded_graphics_vertex_buffers(list, snapshot) &&
                 d3d12_command_list_capture_bounded_graphics_rendering_info(list, snapshot))
         {
             snapshot->replay_pipeline = list->current_pipeline;

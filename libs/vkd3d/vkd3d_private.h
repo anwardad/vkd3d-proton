@@ -2979,6 +2979,11 @@ struct vkd3d_bounded_descriptor_snapshot
     VkDeviceSize replay_index_offset;
     VkDeviceSize replay_index_size;
     VkIndexType replay_index_type;
+    uint32_t replay_vertex_buffer_mask;
+    VkBuffer replay_vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    VkDeviceSize replay_vertex_offsets[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    VkDeviceSize replay_vertex_sizes[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    VkDeviceSize replay_vertex_strides[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     uint32_t replay_root_constants[D3D12_MAX_ROOT_COST];
     uint32_t replay_iteration_index;
     unsigned int replay_submission_cookie;
