@@ -1675,6 +1675,8 @@ struct vkd3d_bounded_descriptor_payload
 {
     VkDescriptorType descriptor_type;
     bool valid;
+    /* Mutation version of this logical descriptor, not the whole heap. */
+    uint64_t mutation_version;
     union
     {
         VkDescriptorImageInfo image;
