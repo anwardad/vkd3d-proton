@@ -155,11 +155,9 @@ jobs:
         export VKD3D_TEST_MATCH=test_update_descriptor_heap_after_closing_command_list
         ./build-native-gcc-x64/tests/d3d12
 
-    # Diagnostic only: the current bounded path refreshes a changed snapshot at
-    # submit time, after the descriptor set was recorded as bound. Keep this
-    # non-blocking while the command-buffer replay solution is developed.
-    - name: Diagnose bounded post-close descriptor update validation
-      continue-on-error: true
+    # Keep Vulkan validation enabled for the post-Close graphics descriptor regression.
+    # A validation error here means a recorded command buffer captured mutable descriptors.
+    - name: Validate bounded post-close descriptor update on Lavapipe
       run: |
         export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
         export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
@@ -265,8 +263,7 @@ jobs:
         export VKD3D_TEST_MATCH=test_update_compute_descriptor_heap_after_closing_command_list
         ./build-native-gcc-x64/tests/d3d12
 
-    - name: Diagnose bounded compute post-Close descriptor update validation
-      continue-on-error: true
+    - name: Validate bounded compute post-Close descriptor update on Lavapipe
       run: |
         export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
         export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
