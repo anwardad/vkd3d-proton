@@ -1043,13 +1043,13 @@ void test_update_compute_descriptor_heap_after_closing_command_list(void)
         struct uvec4 uav_size[2];
     };
 
-    D3D12_ROOT_SIGNATURE_DESC root_signature_desc;
-    D3D12_DESCRIPTOR_RANGE descriptor_ranges[4];
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC root_signature_desc;
+    D3D12_DESCRIPTOR_RANGE1 descriptor_ranges[4];
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc;
     D3D12_CONSTANT_BUFFER_VIEW_DESC cbv_desc;
     D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
     ID3D12GraphicsCommandList *command_list;
-    D3D12_ROOT_PARAMETER root_parameters[5];
+    D3D12_ROOT_PARAMETER1 root_parameters[5];
     ID3D12Resource *source_before, *source_after;
     ID3D12Resource *output_buffer, *uav_buffer, *cb_buffer;
     ID3D12DescriptorHeap *descriptor_heap;
@@ -1118,12 +1118,13 @@ void test_update_compute_descriptor_heap_after_closing_command_list(void)
     root_parameters[4].DescriptorTable.pDescriptorRanges = &descriptor_ranges[3];
     root_parameters[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
-    root_signature_desc.NumParameters = ARRAY_SIZE(root_parameters);
-    root_signature_desc.pParameters = root_parameters;
-    root_signature_desc.NumStaticSamplers = 0;
-    root_signature_desc.pStaticSamplers = NULL;
-    root_signature_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
-    hr = create_root_signature(device, &root_signature_desc, &context.root_signature);
+    root_signature_desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    root_signature_desc.Desc_1_1.NumParameters = ARRAY_SIZE(root_parameters);
+    root_signature_desc.Desc_1_1.pParameters = root_parameters;
+    root_signature_desc.Desc_1_1.NumStaticSamplers = 0;
+    root_signature_desc.Desc_1_1.pStaticSamplers = NULL;
+    root_signature_desc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+    hr = create_versioned_root_signature(device, &root_signature_desc, &context.root_signature);
     ok(SUCCEEDED(hr), "Failed to create root signature, hr %#x.\n", (int)hr);
 
     context.pipeline_state = create_compute_pipeline_state(device, context.root_signature,
