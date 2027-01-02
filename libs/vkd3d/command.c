@@ -9255,6 +9255,11 @@ static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_c
     const struct d3d12_bind_point_layout *bind_point_layout;
     size_t i;
 
+#ifdef VKD3D_ENABLE_PROFILING
+    if (list->timestamp_profiler.active_timestamp_state)
+        return false;
+#endif
+
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
             !root_signature || !bindings->descriptor_table_set_mask ||
             !root_signature->descriptor_table_count ||
@@ -10464,6 +10469,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
                 const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
                 const struct d3d12_bind_point_layout *bind_point_layout;
 
+                list->cmd.suspend_resume.block_resume = false;
                 list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
                 d3d12_command_list_update_descriptors(list);
                 bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature,
