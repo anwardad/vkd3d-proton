@@ -3417,7 +3417,8 @@ enum
     VKD3D_COMMAND_BUFFER_SUBMIT_INFO_DEVICE_MASK_FALLBACK_QUEUE = 1u << 0,
 };
 
-#define VKD3D_MAX_COMMAND_LIST_SEQUENCES 2
+/* Bounded compute replay inserts a split after each deferred dispatch. */
+#define VKD3D_MAX_COMMAND_LIST_SEQUENCES 8
 
 #define VKD3D_COMMAND_COST_LOW              (1u)
 #define VKD3D_COMMAND_COST_HIGH             (16u)
