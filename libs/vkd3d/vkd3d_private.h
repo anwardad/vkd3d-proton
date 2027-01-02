@@ -2880,6 +2880,9 @@ struct d3d12_command_allocator
     struct vkd3d_bounded_descriptor_snapshot *bounded_descriptor_snapshots;
     size_t bounded_descriptor_snapshots_size;
     size_t bounded_descriptor_snapshot_count;
+    struct vkd3d_bounded_descriptor_snapshot *bounded_descriptor_replay_snapshots;
+    size_t bounded_descriptor_replay_snapshots_size;
+    size_t bounded_descriptor_replay_snapshot_count;
     struct vkd3d_bounded_descriptor_snapshot_pool *bounded_descriptor_snapshot_pools;
 
     struct vkd3d_query_pool active_query_pools[VKD3D_VIRTUAL_QUERY_TYPE_COUNT];
@@ -2963,6 +2966,15 @@ struct vkd3d_bounded_descriptor_snapshot
     uint32_t resource_descriptor_count;
     uint32_t sampler_descriptor_count;
     bool compute;
+
+    /* Direct compute dispatches may be deferred and recorded with fresh sets at submission. */
+    VkCommandBuffer replay_command_buffer;
+    VkPipeline replay_pipeline;
+    uint32_t replay_dispatch[3];
+    uint32_t replay_root_constants[D3D12_MAX_ROOT_COST];
+    uint32_t replay_iteration_index;
+    unsigned int replay_submission_cookie;
+    bool deferred_compute_dispatch;
 };
 
 #define VKD3D_BOUNDED_DESCRIPTOR_SNAPSHOT_POOL_CAPACITY 32

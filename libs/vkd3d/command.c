@@ -2677,6 +2677,13 @@ static void d3d12_command_allocator_free_resources(struct d3d12_command_allocato
     }
     allocator->meta_allocs_count = 0;
 
+    for (i = 0; i < allocator->bounded_descriptor_replay_snapshot_count; i++)
+    {
+        d3d12_command_allocator_free_vk_command_buffer(allocator, &allocator->primary_pool,
+                allocator->bounded_descriptor_replay_snapshots[i].replay_command_buffer);
+    }
+    allocator->bounded_descriptor_replay_snapshot_count = 0;
+
     for (i = 0; i < allocator->bounded_descriptor_snapshot_count; i++)
     {
         d3d12_root_signature_dec_ref(allocator->bounded_descriptor_snapshots[i].root_signature);
@@ -2802,6 +2809,7 @@ static ULONG d3d12_command_allocator_dec_ref(struct d3d12_command_allocator *all
         vkd3d_free(allocator->descriptor_heaps);
         vkd3d_free(allocator->meta_allocs);
         vkd3d_free(allocator->bounded_descriptor_snapshots);
+        vkd3d_free(allocator->bounded_descriptor_replay_snapshots);
 
         if (VKD3D_CONFIG_FLAG_IS_SET(RECYCLE_COMMAND_POOLS))
         {
@@ -8394,6 +8402,8 @@ static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
         for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
         {
             snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
+            if (snapshot->deferred_compute_dispatch)
+                continue;
             submitted = snapshot->vk_command_buffer == cmd_list->cmd.vk_command_buffer;
 
             for (iter = 0; !submitted && iter < cmd_list->cmd.iteration_count; iter++)
@@ -8408,8 +8418,142 @@ static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
     return true;
 }
 
-static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
-        struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
+static bool d3d12_command_queue_record_bounded_compute_replays(
+        unsigned int command_list_count, ID3D12CommandList * const *command_lists,
+        struct vkd3d_queue_timeline_trace_cookie timeline_cookie)
+{
+    struct d3d12_command_allocator *allocator;
+    struct d3d12_command_list *cmd_list;
+    struct vkd3d_bounded_descriptor_snapshot *snapshot, *replay;
+    const struct vkd3d_bindless_state *bindless_state;
+    const struct d3d12_bind_point_layout *bind_point_layout;
+    const struct vkd3d_shader_root_constant *root_constant;
+    VkCommandBufferBeginInfo begin_info;
+    VkPipelineLayout pipeline_layout;
+    VkShaderStageFlags push_stages;
+    uint64_t root_constant_mask;
+    unsigned int root_parameter_index;
+    size_t snapshot_index;
+    unsigned int i;
+    VkResult vr;
+
+    for (i = 0; i < command_list_count; i++)
+    {
+        cmd_list = d3d12_command_list_from_iface(command_lists[i]);
+        if (cmd_list->is_recording)
+            continue;
+        allocator = cmd_list->submit_allocator;
+        if (!allocator)
+            continue;
+
+        bindless_state = &cmd_list->device->bindless_state;
+        for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count; snapshot_index++)
+        {
+            snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
+            if (!snapshot->deferred_compute_dispatch ||
+                    snapshot->replay_iteration_index >= cmd_list->cmd.iteration_count ||
+                    cmd_list->cmd.iterations[snapshot->replay_iteration_index].vk_command_buffer !=
+                    snapshot->vk_command_buffer)
+                continue;
+
+            if (!vkd3d_array_reserve((void **)&allocator->bounded_descriptor_replay_snapshots,
+                    &allocator->bounded_descriptor_replay_snapshots_size,
+                    allocator->bounded_descriptor_replay_snapshot_count + 1,
+                    sizeof(*allocator->bounded_descriptor_replay_snapshots)))
+                return false;
+
+            replay = &allocator->bounded_descriptor_replay_snapshots[
+                    allocator->bounded_descriptor_replay_snapshot_count];
+            *replay = *snapshot;
+            memset(replay->vk_descriptor_sets, 0, sizeof(replay->vk_descriptor_sets));
+            replay->replay_command_buffer = VK_NULL_HANDLE;
+            replay->replay_submission_cookie = timeline_cookie.index;
+
+            if (!d3d12_command_allocator_allocate_bounded_snapshot_sets(allocator, replay->vk_descriptor_sets))
+            {
+                WARN("Failed to allocate descriptor sets for deferred compute replay.\\n");
+                return false;
+            }
+
+            if (!d3d12_command_allocator_materialize_bounded_descriptor_snapshot(allocator, replay))
+            {
+                WARN("Failed to materialize descriptors for deferred compute replay.\\n");
+                return false;
+            }
+
+            replay->replay_command_buffer =
+                    d3d12_command_allocator_allocate_vk_command_buffer(&allocator->primary_pool, cmd_list->device);
+            if (!replay->replay_command_buffer)
+            {
+                WARN("Failed to allocate command buffer for deferred compute replay.\\n");
+                return false;
+            }
+
+            memset(&begin_info, 0, sizeof(begin_info));
+            begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            begin_info.flags = VKD3D_CONFIG_FLAG_IS_SET(ONE_TIME_SUBMIT) ?
+                    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT : 0;
+            if ((vr = VK_CALL(vkBeginCommandBuffer(replay->replay_command_buffer, &begin_info))) < 0)
+            {
+                WARN("Failed to begin deferred compute replay command buffer, vr %d.\\n", vr);
+                d3d12_command_allocator_free_vk_command_buffer(allocator, &allocator->primary_pool,
+                        replay->replay_command_buffer);
+                replay->replay_command_buffer = VK_NULL_HANDLE;
+                return false;
+            }
+
+            bind_point_layout = d3d12_root_signature_get_layout(replay->root_signature,
+                    VKD3D_PIPELINE_TYPE_COMPUTE);
+            pipeline_layout = bind_point_layout->vk_pipeline_layout;
+            push_stages = bind_point_layout->vk_push_stages;
+
+            VK_CALL(vkCmdBindPipeline(replay->replay_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                    replay->replay_pipeline));
+            VK_CALL(vkCmdBindDescriptorSets(replay->replay_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                    pipeline_layout, 0, bindless_state->legacy.set_count,
+                    replay->vk_descriptor_sets, 0, NULL));
+
+            root_constant_mask = replay->root_signature->root_constant_mask;
+            while (root_constant_mask)
+            {
+                root_parameter_index = vkd3d_bitmask_iter64(&root_constant_mask);
+                root_constant = root_signature_get_32bit_constants(replay->root_signature, root_parameter_index);
+                VK_CALL(vkCmdPushConstants(replay->replay_command_buffer, pipeline_layout, push_stages,
+                        root_constant->constant_index * sizeof(uint32_t),
+                        root_constant->constant_count * sizeof(uint32_t),
+                        &replay->replay_root_constants[root_constant->constant_index]));
+            }
+
+            if (replay->root_signature->descriptor_table_count)
+            {
+                VK_CALL(vkCmdPushConstants(replay->replay_command_buffer, pipeline_layout, push_stages,
+                        replay->root_signature->descriptor_table_offset,
+                        replay->root_signature->descriptor_table_count * sizeof(uint32_t),
+                        replay->table_offsets));
+            }
+
+            VK_CALL(vkCmdDispatch(replay->replay_command_buffer,
+                    replay->replay_dispatch[0], replay->replay_dispatch[1], replay->replay_dispatch[2]));
+
+            if ((vr = VK_CALL(vkEndCommandBuffer(replay->replay_command_buffer))) < 0)
+            {
+                WARN("Failed to end deferred compute replay command buffer, vr %d.\\n", vr);
+                d3d12_command_allocator_free_vk_command_buffer(allocator, &allocator->primary_pool,
+                        replay->replay_command_buffer);
+                replay->replay_command_buffer = VK_NULL_HANDLE;
+                return false;
+            }
+
+            allocator->bounded_descriptor_replay_snapshot_count++;
+        }
+    }
+
+    return true;
+}
+
+static bool d3d12_command_list_capture_bounded_descriptor_snapshot_internal(
+        struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings,
+        bool compute, bool defer_bind)
 {
     struct d3d12_command_allocator *allocator = list->allocator;
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
@@ -8466,15 +8610,24 @@ static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
         return false;
     }
 
-    bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature, snapshot->pipeline_type);
-    VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer,
-            vk_bind_point_from_pipeline_type(snapshot->pipeline_type),
-            bind_point_layout->vk_pipeline_layout, 0, bindless_state->legacy.set_count,
-            snapshot->vk_descriptor_sets, 0, NULL));
+    if (!defer_bind)
+    {
+        bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature, snapshot->pipeline_type);
+        VK_CALL(vkCmdBindDescriptorSets(list->cmd.vk_command_buffer,
+                vk_bind_point_from_pipeline_type(snapshot->pipeline_type),
+                bind_point_layout->vk_pipeline_layout, 0, bindless_state->legacy.set_count,
+                snapshot->vk_descriptor_sets, 0, NULL));
+    }
 
     d3d12_root_signature_inc_ref(snapshot->root_signature);
     allocator->bounded_descriptor_snapshot_count++;
     return true;
+}
+
+static bool d3d12_command_list_capture_bounded_descriptor_snapshot(
+        struct d3d12_command_list *list, const struct vkd3d_pipeline_bindings *bindings, bool compute)
+{
+    return d3d12_command_list_capture_bounded_descriptor_snapshot_internal(list, bindings, compute, false);
 }
 
 static void d3d12_command_list_update_descriptor_table_offsets(struct d3d12_command_list *list,
@@ -9093,7 +9246,56 @@ static void d3d12_command_list_update_descriptors(struct d3d12_command_list *lis
 static void d3d12_command_list_check_pre_compute_barrier(
         struct d3d12_command_list *list, VkPipelineStageFlagBits2 vk_dst_stage);
 
-static bool d3d12_command_list_update_compute_state(struct d3d12_command_list *list)
+static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_command_list *list)
+{
+    const struct vkd3d_pipeline_bindings *bindings = &list->compute_bindings;
+    const struct d3d12_root_signature *root_signature = bindings->root_signature;
+    const struct d3d12_bind_point_layout *bind_point_layout;
+    size_t i;
+
+    if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
+            !root_signature || !bindings->descriptor_table_set_mask ||
+            !root_signature->descriptor_table_count ||
+            list->cmd.iteration_count != 1 ||
+            list->cmd.estimated_cost != 0 ||
+            list->cmd.active_non_inline_running_queries ||
+            list->cmd.observes_indirect_argument_barrier ||
+            list->cmd.has_post_indirect_barrier_work ||
+            list->cmd.suspend_resume.block_resume ||
+            list->cmd.vk_query_reset_commands ||
+            list->predication.fallback_enabled ||
+            !d3d12_command_list_allows_new_sequence(list) ||
+            d3d12_device_use_descriptor_heap(list->device) ||
+            d3d12_device_uses_descriptor_buffers(list->device) ||
+            root_signature->vk_root_descriptor_layout ||
+            root_signature->root_descriptor_push_mask ||
+            root_signature->root_descriptor_raw_va_mask ||
+            root_signature->vk_sampler_descriptor_layout ||
+            root_signature->static_sampler_count ||
+            root_signature->heap.redzone_style != VKD3D_ROOT_SIGNATURE_HEAP_REDZONE_STYLE_NONE ||
+            root_signature->hoist_info.num_desc ||
+            bindings->root_descriptor_active_mask ||
+            bindings->root_descriptor_dirty_mask ||
+            (list->rendering_info.state_flags & VKD3D_RENDERING_ACTIVE))
+        return false;
+
+    bind_point_layout = d3d12_root_signature_get_layout(root_signature, VKD3D_PIPELINE_TYPE_COMPUTE);
+    if ((bind_point_layout->flags & VKD3D_ROOT_SIGNATURE_USE_PUSH_CONSTANT_UNIFORM_BLOCK) ||
+            !bind_point_layout->vk_push_stages)
+        return false;
+
+    /* Do not split after an earlier command in this sequence has already captured descriptors. */
+    for (i = 0; i < list->allocator->bounded_descriptor_snapshot_count; i++)
+    {
+        if (list->allocator->bounded_descriptor_snapshots[i].vk_command_buffer == list->cmd.vk_command_buffer)
+            return false;
+    }
+
+    return true;
+}
+
+static bool d3d12_command_list_update_compute_state(struct d3d12_command_list *list,
+        bool defer_descriptors)
 {
     d3d12_command_list_end_current_render_pass(list, false);
 
@@ -9101,7 +9303,15 @@ static bool d3d12_command_list_update_compute_state(struct d3d12_command_list *l
         return false;
 
     d3d12_command_list_check_pre_compute_barrier(list, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    d3d12_command_list_update_descriptors(list);
+    if (defer_descriptors)
+    {
+        if (!d3d12_command_list_build_bounded_descriptor_table_plan(list, &list->compute_bindings))
+            return false;
+    }
+    else
+    {
+        d3d12_command_list_update_descriptors(list);
+    }
 
 #ifdef VKD3D_ENABLE_PROFILING
     vkd3d_timestamp_profiler_mark_pre_command(list->device->timestamp_profiler, list);
@@ -10204,24 +10414,83 @@ static void STDMETHODCALLTYPE d3d12_command_list_Dispatch(d3d12_command_list_ifa
 
     d3d12_command_list_end_transfer_batch(list, true);
 
-    if (!d3d12_command_list_update_compute_state(list))
     {
-        WARN("Failed to update compute state, ignoring dispatch.\n");
-        return;
+        bool defer_dispatch = d3d12_command_list_can_defer_bounded_compute_dispatch(list);
+        bool dispatch_deferred = false;
+
+        if (!d3d12_command_list_update_compute_state(list, defer_dispatch))
+        {
+            WARN("Failed to update compute state, ignoring dispatch.\\n");
+            return;
+        }
+
+        if (defer_dispatch)
+        {
+            struct vkd3d_bounded_descriptor_snapshot *snapshot;
+            VkCommandBuffer dispatch_command_buffer;
+
+            if (!d3d12_command_list_capture_bounded_descriptor_snapshot_internal(
+                    list, &list->compute_bindings, true, true))
+            {
+                WARN("Failed to capture deferred bounded descriptor snapshot for dispatch.\\n");
+                return;
+            }
+
+            snapshot = &list->allocator->bounded_descriptor_snapshots[
+                    list->allocator->bounded_descriptor_snapshot_count - 1];
+            dispatch_command_buffer = list->cmd.vk_command_buffer;
+
+            snapshot->replay_pipeline = list->current_pipeline;
+            snapshot->replay_dispatch[0] = x;
+            snapshot->replay_dispatch[1] = y;
+            snapshot->replay_dispatch[2] = z;
+            snapshot->replay_iteration_index = list->cmd.iteration_count - 1;
+            memcpy(snapshot->replay_root_constants, list->compute_bindings.root_constants,
+                    sizeof(snapshot->replay_root_constants));
+
+            d3d12_command_list_begin_new_sequence(list, false);
+
+            if (list->cmd.iteration_count > 1 &&
+                    list->cmd.iterations[snapshot->replay_iteration_index].vk_command_buffer ==
+                    dispatch_command_buffer)
+            {
+                snapshot->deferred_compute_dispatch = true;
+                dispatch_deferred = true;
+            }
+            else
+            {
+                /* Splitting can fail under allocation pressure. Fall back to the recorded path. */
+                const struct vkd3d_bindless_state *bindless_state = &list->device->bindless_state;
+                const struct d3d12_bind_point_layout *bind_point_layout;
+
+                list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
+                d3d12_command_list_update_descriptors(list);
+                bind_point_layout = d3d12_root_signature_get_layout(snapshot->root_signature,
+                        VKD3D_PIPELINE_TYPE_COMPUTE);
+                VK_CALL(vkCmdBindDescriptorSets(dispatch_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                        bind_point_layout->vk_pipeline_layout, 0, bindless_state->legacy.set_count,
+                        snapshot->vk_descriptor_sets, 0, NULL));
+            }
+        }
+        else
+        {
+            if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->compute_bindings, true))
+            {
+                WARN("Failed to capture bounded descriptor snapshot for dispatch.\\n");
+                return;
+            }
+
+            list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
+        }
+
+        if (!dispatch_deferred)
+        {
+            if (!list->predication.fallback_enabled)
+                VK_CALL(vkCmdDispatch(list->cmd.vk_command_buffer, x, y, z));
+            else
+                VK_CALL(vkCmdDispatchIndirect(list->cmd.vk_command_buffer, scratch.buffer, scratch.offset));
+        }
     }
-
-    if (!d3d12_command_list_capture_bounded_descriptor_snapshot(list, &list->compute_bindings, true))
-    {
-        WARN("Failed to capture bounded descriptor snapshot for dispatch.\n");
-        return;
-    }
-
-    list->cmd.estimated_cost += VKD3D_COMMAND_COST_HIGH;
-
-    if (!list->predication.fallback_enabled)
-        VK_CALL(vkCmdDispatch(list->cmd.vk_command_buffer, x, y, z));
-    else
-        VK_CALL(vkCmdDispatchIndirect(list->cmd.vk_command_buffer, scratch.buffer, scratch.offset));
 
     VKD3D_BREADCRUMB_AUX32(x);
     VKD3D_BREADCRUMB_AUX32(y);
@@ -19447,7 +19716,7 @@ static void d3d12_command_list_execute_indirect_state_template_dgc(
     }
 
     if (signature->pipeline_type == VKD3D_PIPELINE_TYPE_COMPUTE &&
-            !d3d12_command_list_update_compute_state(list))
+            !d3d12_command_list_update_compute_state(list, false))
         return;
 
     if (!require_ibo_update &&
@@ -19913,7 +20182,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ExecuteIndirect(d3d12_command_l
             /* If we're breaking suspend resume here, need to latch conditional rendering state now.
              * Otherwise, it will be refreshed in begin_render_pass. */
             d3d12_command_list_update_conditional_rendering_state(list, false);
-            if (!d3d12_command_list_update_compute_state(list))
+            if (!d3d12_command_list_update_compute_state(list, false))
             {
                 WARN("Failed to update compute state, ignoring dispatch.\n");
                 break;
@@ -24976,6 +25245,9 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_ExecuteCommandLists(ID3D12CommandQue
     unsigned int cmd_submit_count;
     bool hazard_query_resets;
     uint32_t *cmd_cost;
+    const struct vkd3d_bounded_descriptor_snapshot *snapshot, *replay_snapshot;
+    struct d3d12_command_allocator *allocator;
+    size_t snapshot_index;
     unsigned int iter;
     unsigned int i;
     HRESULT hr;
@@ -25045,6 +25317,19 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_ExecuteCommandLists(ID3D12CommandQue
                 num_command_buffers++;
             assert(cmd_list->cmd.iterations[iter].vk_command_buffer);
             num_command_buffers++;
+
+            if (cmd_list->submit_allocator)
+            {
+                allocator = cmd_list->submit_allocator;
+                for (snapshot_index = 0; snapshot_index < allocator->bounded_descriptor_snapshot_count;
+                        snapshot_index++)
+                {
+                    snapshot = &allocator->bounded_descriptor_snapshots[snapshot_index];
+                    if (snapshot->deferred_compute_dispatch && snapshot->replay_iteration_index == iter &&
+                            snapshot->vk_command_buffer == cmd_list->cmd.iterations[iter].vk_command_buffer)
+                        num_command_buffers++;
+                }
+            }
         }
 
         if (cmd_list->cmd.suspend_resume.suspend.vk_fixup_cmd_buffer && (i + 1 == command_list_count ||
@@ -25083,6 +25368,23 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_ExecuteCommandLists(ID3D12CommandQue
     timeline_cookie = vkd3d_queue_timeline_trace_register_execute(
             &command_queue->device->queue_timeline_trace,
             command_lists, command_list_count);
+
+    if ((command_queue->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) &&
+            !d3d12_command_queue_record_bounded_compute_replays(command_list_count,
+                    command_lists, timeline_cookie))
+    {
+        d3d12_device_mark_as_removed(command_queue->device, E_FAIL,
+                "Failed to record deferred bounded compute dispatches.\\n");
+        vkd3d_free(allocators);
+        vkd3d_free(buffers);
+        vkd3d_free(cmd_cost);
+#ifdef VKD3D_ENABLE_BREADCRUMBS
+        vkd3d_free(breadcrumb_indices);
+#endif
+        vkd3d_queue_timeline_trace_complete_execute(&command_queue->device->queue_timeline_trace,
+                NULL, timeline_cookie);
+        return;
+    }
 
     num_transitions = 0;
     cmd_submit_count = 0;
@@ -25232,6 +25534,21 @@ VKD3D_METHODENTRY(void) d3d12_command_queue_ExecuteCommandLists(ID3D12CommandQue
             buffer->commandBuffer = cmd_list->cmd.iterations[iter].vk_command_buffer;
             /* Pilfer this for purposes of signalling aux data. No need to allocate more stuff just to signal this. */
             buffer->deviceMask = cmd_list->cmd.iterations[iter].fallback ? VKD3D_COMMAND_BUFFER_SUBMIT_INFO_DEVICE_MASK_FALLBACK_QUEUE : 0;
+
+            allocator = cmd_list->submit_allocator;
+            for (snapshot_index = 0; allocator &&
+                    snapshot_index < allocator->bounded_descriptor_replay_snapshot_count; snapshot_index++)
+            {
+                replay_snapshot = &allocator->bounded_descriptor_replay_snapshots[snapshot_index];
+                if (replay_snapshot->replay_submission_cookie != timeline_cookie.index ||
+                        replay_snapshot->vk_command_buffer != cmd_list->cmd.iterations[iter].vk_command_buffer)
+                    continue;
+
+                cmd_cost[cmd_submit_count] = VKD3D_COMMAND_COST_HIGH;
+                buffer = &buffers[cmd_submit_count++];
+                buffer->sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+                buffer->commandBuffer = replay_snapshot->replay_command_buffer;
+            }
         }
 
         need_suspend_fixup = cmd_list->cmd.suspend_resume.suspend.vk_fixup_cmd_buffer && (i + 1 == command_list_count ||
