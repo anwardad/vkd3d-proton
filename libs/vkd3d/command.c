@@ -8345,18 +8345,38 @@ static bool d3d12_command_allocator_materialize_bounded_descriptor_snapshot(
 }
 
 static bool d3d12_command_allocator_bounded_snapshot_is_stale(
+        const struct d3d12_device *device,
         const struct vkd3d_bounded_descriptor_snapshot *snapshot)
 {
+    const struct vkd3d_bindless_state *bindless_state = &device->bindless_state;
     unsigned int i;
+    uint32_t set_index, j, table_count;
+    struct vkd3d_bounded_descriptor_payload payload;
 
     for (i = 0; i < D3D12_MAX_ROOT_COST; i++)
     {
         const struct vkd3d_bounded_descriptor_table_plan *plan = &snapshot->tables[i];
 
-        if (plan->active && plan->source_heap &&
-                d3d12_descriptor_heap_get_mutation_version(plan->source_heap) !=
-                plan->source_heap_mutation_version)
-            return true;
+        if (!plan->active || !plan->source_heap)
+            continue;
+
+        table_count = min(plan->available_descriptor_count, plan->descriptor_count);
+        for (set_index = 0; set_index < bindless_state->legacy.set_count; set_index++)
+        {
+            const struct vkd3d_bindless_set_info *set_info = &bindless_state->legacy.set_info[set_index];
+
+            if (set_info->heap_type != plan->heap_type)
+                continue;
+
+            for (j = 0; j < table_count; j++)
+            {
+                memset(&payload, 0, sizeof(payload));
+                d3d12_descriptor_heap_get_bounded_payload(plan->source_heap,
+                        set_info->set_index, plan->source_offset + j, &payload);
+                if (payload.mutation_version > plan->source_heap_mutation_version)
+                    return true;
+            }
+        }
     }
 
     return false;
@@ -8385,7 +8405,7 @@ static bool d3d12_command_queue_materialize_bounded_descriptor_snapshots(
             for (iter = 0; !submitted && iter < cmd_list->cmd.iteration_count; iter++)
                 submitted = snapshot->vk_command_buffer == cmd_list->cmd.iterations[iter].vk_command_buffer;
 
-            if (submitted && d3d12_command_allocator_bounded_snapshot_is_stale(snapshot) &&
+            if (submitted && d3d12_command_allocator_bounded_snapshot_is_stale(allocator->device, snapshot) &&
                     !d3d12_command_allocator_materialize_bounded_descriptor_snapshot(allocator, snapshot))
                 return false;
         }
