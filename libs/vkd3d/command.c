@@ -9248,6 +9248,41 @@ static void d3d12_command_list_update_descriptors(struct d3d12_command_list *lis
 static void d3d12_command_list_check_pre_compute_barrier(
         struct d3d12_command_list *list, VkPipelineStageFlagBits2 vk_dst_stage);
 
+static bool d3d12_command_list_has_deferred_compute_replay_history(struct d3d12_command_list *list)
+{
+    struct vkd3d_bounded_descriptor_snapshot *snapshot;
+    VkCommandBuffer command_buffer;
+    size_t snapshot_index;
+    unsigned int iteration_index;
+    bool found;
+
+    /* Every earlier sequence must end in a deferred compute dispatch. This
+     * keeps ordinary draws/dispatches out of the replay-only command stream. */
+    for (iteration_index = 0; iteration_index + 1 < list->cmd.iteration_count; iteration_index++)
+    {
+        command_buffer = list->cmd.iterations[iteration_index].vk_command_buffer;
+        found = false;
+
+        for (snapshot_index = 0;
+                snapshot_index < list->allocator->bounded_descriptor_snapshot_count;
+                snapshot_index++)
+        {
+            snapshot = &list->allocator->bounded_descriptor_snapshots[snapshot_index];
+            if (snapshot->vk_command_buffer != command_buffer)
+                continue;
+
+            if (!snapshot->deferred_compute_dispatch || found)
+                return false;
+            found = true;
+        }
+
+        if (!found)
+            return false;
+    }
+
+    return true;
+}
+
 static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_command_list *list)
 {
     const struct vkd3d_pipeline_bindings *bindings = &list->compute_bindings;
@@ -9263,13 +9298,13 @@ static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_c
     if (!(list->device->bindless_state.flags & VKD3D_BINDLESS_BOUNDED) ||
             !root_signature || !bindings->descriptor_table_set_mask ||
             !root_signature->descriptor_table_count ||
-            list->cmd.iteration_count != 1 ||
+            list->cmd.iteration_count >= VKD3D_MAX_COMMAND_LIST_SEQUENCES ||
             list->cmd.active_non_inline_running_queries ||
             list->cmd.observes_indirect_argument_barrier ||
             list->cmd.has_post_indirect_barrier_work ||
-            list->cmd.suspend_resume.block_resume ||
             list->cmd.vk_query_reset_commands ||
             list->predication.fallback_enabled ||
+            list->predication.current_enabled ||
             !d3d12_command_list_allows_new_sequence(list) ||
             d3d12_device_use_descriptor_heap(list->device) ||
             d3d12_device_uses_descriptor_buffers(list->device) ||
@@ -9283,6 +9318,12 @@ static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_c
             bindings->root_descriptor_active_mask ||
             bindings->root_descriptor_dirty_mask ||
             (list->rendering_info.state_flags & VKD3D_RENDERING_ACTIVE))
+        return false;
+
+    /* Dispatch validation sets block_resume before this check. That flag only
+     * prevents render-pass continuation; this path records compute-only
+     * segments and therefore does not need render-pass suspend/resume. */
+    if (list->cmd.iteration_count > 1 && !d3d12_command_list_has_deferred_compute_replay_history(list))
         return false;
 
     bind_point_layout = d3d12_root_signature_get_layout(root_signature, VKD3D_PIPELINE_TYPE_COMPUTE);
