@@ -8560,6 +8560,25 @@ static bool d3d12_command_queue_record_bounded_compute_replays(
                     return false;
                 }
 
+                /* The prefix sequence may have performed a fused attachment clear.
+                 * Make those color writes visible to the replay pass's LOAD operation. */
+                VkMemoryBarrier2 attachment_barrier;
+                VkDependencyInfo attachment_dependency;
+
+                memset(&attachment_barrier, 0, sizeof(attachment_barrier));
+                attachment_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+                attachment_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                attachment_barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                attachment_barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                attachment_barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+
+                memset(&attachment_dependency, 0, sizeof(attachment_dependency));
+                attachment_dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+                attachment_dependency.memoryBarrierCount = 1;
+                attachment_dependency.pMemoryBarriers = &attachment_barrier;
+                VK_CALL(vkCmdPipelineBarrier2(replay->replay_command_buffer, &attachment_dependency));
+
                 VK_CALL(vkCmdBeginRendering(replay->replay_command_buffer, &rendering->info));
 
                 if (replay->replay_dynamic_flags & VKD3D_DYNAMIC_STATE_VIEWPORT)
@@ -9374,6 +9393,7 @@ static bool d3d12_command_list_can_defer_bounded_compute_dispatch(struct d3d12_c
             list->predication.fallback_enabled ||
             list->predication.current_enabled ||
             !d3d12_command_list_allows_new_sequence(list) ||
+            list->device->workarounds.tiler_suspend_resume ||
             d3d12_device_use_descriptor_heap(list->device) ||
             d3d12_device_uses_descriptor_buffers(list->device) ||
             root_signature->vk_root_descriptor_layout ||
